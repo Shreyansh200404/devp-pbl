@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10172a">
+  <title>Platform Control | DevOps Dashboard</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1020;--panel:#121a2d;--panel2:#172238;--line:#25324a;--text:#e8eefb;--muted:#91a0b9;--green:#57d3a0;--blue:#77a9ff;--amber:#f2bf69;--red:#ff7f8b}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% -20%,#1d3154 0,transparent 50%),var(--bg);color:var(--text);font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+    button,input{font:inherit}button{border:1px solid var(--line);border-radius:8px;background:#1a2841;color:var(--text);padding:8px 12px;cursor:pointer;transition:.15s}button:hover{border-color:#6b91ce;background:#213455}button:disabled{opacity:.55;cursor:wait}
+    .wrap{max-width:1450px;margin:auto;padding:28px 30px 60px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:26px}.brand{display:flex;align-items:center;gap:13px}.mark{width:44px;height:44px;border-radius:13px;background:linear-gradient(145deg,#76a8ff,#7c6cff);display:grid;place-items:center;font-size:21px;font-weight:800;color:#091022}.eyebrow,.label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.11em}.title{font-size:23px;margin:0;font-weight:700;letter-spacing:-.03em}.top-actions{display:flex;align-items:center;gap:10px}.link{color:#a7c7ff;text-decoration:none}.link:hover{text-decoration:underline}.updated{color:var(--muted);font-size:12px}
+    .auth{display:flex;gap:8px;align-items:center;margin-bottom:20px;padding:12px 14px;border:1px solid var(--line);background:#10182a;border-radius:12px}.auth input{flex:1;min-width:120px;background:#0a1020;border:1px solid var(--line);border-radius:8px;padding:9px 11px;color:var(--text)}.auth-note{color:var(--muted);font-size:12px;margin-left:4px}
+    .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:20px}.metric,.panel{border:1px solid var(--line);background:linear-gradient(160deg,rgba(23,34,56,.96),rgba(17,25,43,.96));border-radius:13px}.metric{padding:17px 18px}.metric-value{font-size:27px;font-weight:700;margin:5px 0 0;letter-spacing:-.04em}.metric-sub{font-size:12px;color:var(--muted);margin-top:2px}.metric-accent{color:var(--green)}
+    .layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(330px,1fr);gap:16px;align-items:start}.panel{padding:18px;margin-bottom:16px}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}.panel h2{font-size:15px;margin:0;font-weight:650}.subhead{color:var(--muted);font-size:12px;margin-top:3px}.services{display:grid;gap:9px}.service{display:grid;grid-template-columns:minmax(105px,1fr) minmax(90px,1.2fr) minmax(120px,1.15fr) minmax(120px,1.15fr) auto;align-items:center;gap:13px;border:1px solid rgba(43,58,82,.75);background:rgba(9,15,28,.32);border-radius:10px;padding:11px 12px}.service-name{font-weight:620}.service-id{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis}.state{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}.dot{width:7px;height:7px;border-radius:50%;background:#697890}.dot.good{background:var(--green);box-shadow:0 0 9px #57d3a070}.dot.warn{background:var(--amber)}.dot.bad{background:var(--red)}.bar-label{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-bottom:4px}.bar{height:5px;background:#26344b;border-radius:9px;overflow:hidden}.bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,#6e99ff,#68d5ba);border-radius:inherit}.service-actions{display:flex;gap:5px}.service-actions button{font-size:11px;padding:5px 7px}.service-actions .danger{color:#ffabb2}.empty{padding:26px;color:var(--muted);text-align:center;border:1px dashed var(--line);border-radius:10px}
+    .history{display:grid;gap:8px}.event{display:grid;grid-template-columns:75px 1fr auto;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;background:rgba(8,14,26,.36);font-size:12px}.event time{color:var(--muted);font-size:11px}.event-message{color:#c6d0e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.event-status{font-size:10px;text-transform:uppercase;letter-spacing:.05em}.event-status.succeeded{color:var(--green)}.event-status.failed{color:var(--red)}.event-status.queued,.event-status.running{color:var(--amber)}.notice.succeeded{color:var(--green)}.notice.failed{color:var(--red)}.notice.queued,.notice.running{color:var(--amber)}
+    pre{background:#0a1020;border:1px solid var(--line);padding:12px;border-radius:9px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:#c9d6eb;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.select{background:#0a1020;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:7px 8px}.notice{font-size:12px;color:var(--muted);margin-top:10px}.error{color:var(--red)}.loading{color:var(--muted);font-size:13px;padding:20px;text-align:center}
+    @media(max-width:1050px){.layout{grid-template-columns:1fr}.service{grid-template-columns:minmax(100px,1fr) minmax(85px,1.2fr) minmax(110px,1.2fr) minmax(110px,1.2fr) auto}}
+    @media(max-width:760px){.wrap{padding:20px 14px 40px}.topbar{align-items:flex-start}.top-actions{flex-direction:column;align-items:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.service{grid-template-columns:1fr 1fr;gap:9px}.service-actions{grid-column:1/-1}.service-actions button{flex:1}.auth{flex-wrap:wrap}.auth input{flex-basis:100%}.auth-note{flex-basis:100%;margin:0}.event{grid-template-columns:60px 1fr auto}}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <div class="brand"><div class="mark">P</div><div><div class="eyebrow">Automated Microservices Platform</div><h1 class="title">Platform control</h1></div></div>
+      <div class="top-actions"><span class="updated" id="updated">Waiting for connection</span><button id="refresh">Refresh</button><a class="link" href="/store.html">Open store demo ↗</a></div>
+    </header>
+    <section class="auth" aria-label="Operations API authentication">
+      <input id="token" type="password" autocomplete="off" placeholder="Operations API bearer token" aria-label="Operations API bearer token">
+      <button id="connect">Connect</button><button id="disconnect">Disconnect</button>
+      <span class="auth-note">Token stays in this browser tab. Set OPS_API_TOKEN in your local .env.</span>
+    </section>
+    <section class="metrics" aria-label="Platform summary">
+      <article class="metric"><div class="label">Services running</div><div class="metric-value" id="running">—</div><div class="metric-sub" id="service-count">Waiting for data</div></article>
+      <article class="metric"><div class="label">Healthy containers</div><div class="metric-value metric-accent" id="healthy">—</div><div class="metric-sub">Docker health / running state</div></article>
+      <article class="metric"><div class="label">Average CPU</div><div class="metric-value" id="cpu">—</div><div class="metric-sub">Across running containers</div></article>
+      <article class="metric"><div class="label">Memory in use</div><div class="metric-value" id="memory">—</div><div class="metric-sub" id="memory-sub">Across running containers</div></article>
+    </section>
+    <section class="layout">
+      <div>
+        <section class="panel">
+          <div class="panel-head"><div><h2>Service health & resources</h2><div class="subhead" id="runtime-caption">Runtime health · live CPU and memory snapshots</div></div><span class="state" id="connection"><i class="dot"></i>Not connected</span></div>
+          <div class="services" id="services"><div class="empty">Connect with your operations token to inspect services.</div></div>
+          <div class="notice" id="action-note">Database and broker services are monitor-only.</div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><div><h2>Deployment history</h2><div class="subhead">Recent deploy, restart, stop, and rollback actions</div></div></div>
+          <div class="history" id="history"><div class="empty">No deployment history loaded.</div></div>
+        </section>
+      </div>
+      <aside>
+        <section class="panel">
+          <div class="panel-head"><div><h2>Service logs</h2><div class="subhead">Most recent 200 lines</div></div><select class="select" id="log-service" aria-label="Log service"></select></div>
+          <button id="load-logs">Load logs</button><pre id="logs">Connect to the operations API to view container logs.</pre>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><div><h2>Operational controls</h2><div class="subhead">Select a service in the health panel</div></div></div>
+          <div class="notice" id="operations-note">Actions run asynchronously and are recorded with their outcome.</div>
+          <div class="notice" id="action-status" role="status" aria-live="polite"></div>
+        </section>
+      </aside>
+    </section>
+  </main>
+  <script>
+    const managed = new Set(["auth", "products", "orders", "payments", "notifications", "gateway"]);
+    const monitored = ["auth", "products", "orders", "payments", "notifications", "gateway", "mysql", "redis", "rabbitmq", "ops"];
+    const tokenInput = document.querySelector("#token");
+    const serviceRoot = document.querySelector("#services");
+    const historyRoot = document.querySelector("#history");
+    const logBox = document.querySelector("#logs");
+    let token = sessionStorage.getItem("opsToken") || "";
+    let pollHandle;
+    let activeOperationId = null;
+    tokenInput.value = token;
+
+    function element(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) }
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+      return result;
+    }
+
+    function setConnection(text, status) {
+      const root = document.querySelector("#connection");
+      root.replaceChildren(element("i", `dot ${status || ""}`), document.createTextNode(text));
+    }
+
+    function statusClass(service) {
+      if (service.health === "healthy" || service.status === "running" && service.health === "running") return "good";
+      if (service.status === "running" || service.health === "starting") return "warn";
+      return "bad";
+    }
+
+    function appendResource(parent, label, value, percent) {
+      const wrapper = element("div");
+      const labelRow = element("div", "bar-label");
+      labelRow.append(element("span", "", label), element("span", "", value));
+      const bar = element("div", "bar");
+      const fill = element("span");
+      fill.style.width = `${Math.max(0, Math.min(Number(percent) || 0, 100))}%`;
+      bar.append(fill);
+      wrapper.append(labelRow, bar);
+      parent.append(wrapper);
+    }
+
+    function renderServices(services) {
+      serviceRoot.replaceChildren();
+      if (!services.length) {
+        serviceRoot.append(element("div", "empty", "No containers found for this Compose project."));
+        return;
+      }
+      const logSelect = document.querySelector("#log-service");
+      const previousSelection = logSelect.value;
+      logSelect.replaceChildren(...monitored.map((name) => {
+        const option = element("option", "", name);
+        option.value = name;
+        return option;
+      }));
+      if (monitored.includes(previousSelection)) logSelect.value = previousSelection;
+
+      for (const service of services) {
+        const row = element("article", "service");
+        const name = element("div");
+        name.append(element("div", "service-name", service.service), element("div", "service-id", service.name));
+        const state = element("div", "state");
+        state.append(element("i", `dot ${statusClass(service)}`), document.createTextNode(`${service.health} · ${service.status}`));
+        const cpu = element("div");
+        const cpuValue = service.cpu_percent == null ? "—" : `${service.cpu_percent.toFixed(1)}%`;
+        appendResource(cpu, "CPU", cpuValue, service.cpu_percent);
+        const memory = element("div");
+        const used = service.memory_used_mb == null ? "—" : `${service.memory_used_mb.toFixed(0)} MB`;
+        const percent = service.memory_percent == null ? 0 : service.memory_percent;
+        appendResource(memory, "Memory", used, percent);
+        const actions = element("div", "service-actions");
+        if (managed.has(service.service)) {
+          for (const action of ["deploy", "restart", "stop", "rollback"]) {
+            const button = element("button", action === "stop" ? "danger" : "", action);
+            button.dataset.action = action;
+            button.dataset.service = service.service;
+            actions.append(button);
+          }
+        } else {
+          actions.append(element("span", "service-id", "Monitor only"));
+        }
+        row.append(name, state, cpu, memory, actions);
+        serviceRoot.append(row);
+      }
+    }
+
+    function renderHistory(history) {
+      historyRoot.replaceChildren();
+      if (!history.length) {
+        historyRoot.append(element("div", "empty", "No operations have been run yet."));
+        return;
+      }
+      for (const operation of history) {
+        const event = element("div", "event");
+        const time = element("time", "", new Date(operation.created_at).toLocaleTimeString());
+        const summary = element("div", "event-message", `#${operation.id} ${operation.service} · ${operation.action} — ${operation.message}`);
+        const status = element("span", `event-status ${operation.status}`, operation.status);
+        event.append(time, summary, status);
+        historyRoot.append(event);
+      }
+    }
+
+    function renderActionStatus(history) {
+      if (activeOperationId === null) return;
+      const operation = history.find((item) => item.id === activeOperationId);
+      if (!operation) return;
+      const status = operation.status;
+      const actionStatus = document.querySelector("#action-status");
+      actionStatus.className = `notice ${status}`;
+      actionStatus.textContent = `Action #${operation.id} ${operation.service} · ${operation.action} — ${status}: ${operation.message}`;
+    }
+
+    function renderOverview(data) {
+      const services = data.services || [];
+      const kubernetes = data.runtime === "kubernetes";
+      document.querySelector("#runtime-caption").textContent = kubernetes
+        ? "Kubernetes pods · CPU and memory require Metrics Server"
+        : "Docker Compose containers · live CPU and memory snapshots";
+      document.querySelector("#action-note").textContent = kubernetes
+        ? "Deploy/restart triggers a rollout; stop pauses the HPA; rollback restores a previous ReplicaSet. Infrastructure services are monitor-only."
+        : "Deploy builds and recreates the selected application service. Database and broker containers are monitor-only.";
+      document.querySelector("#operations-note").textContent = kubernetes
+        ? "Actions run asynchronously; deployment success is recorded after the cluster reports the requested replicas ready."
+        : "Actions run asynchronously; rollback restores the image captured before the last successful deployment.";
+      const running = services.filter((service) => service.status === "running");
+      const healthy = services.filter((service) => service.health === "healthy" || service.health === "running");
+      const cpuValues = running.map((service) => service.cpu_percent).filter((value) => value !== null);
+      const memoryValues = running.map((service) => service.memory_used_mb).filter((value) => value !== null);
+      document.querySelector("#running").textContent = `${new Set(running.map((service) => service.service)).size}`;
+      document.querySelector("#service-count").textContent = `${services.length} containers discovered`;
+      document.querySelector("#healthy").textContent = `${healthy.length}/${services.length}`;
+      document.querySelector("#cpu").textContent = cpuValues.length ? `${(cpuValues.reduce((a, b) => a + b, 0) / cpuValues.length).toFixed(1)}%` : "—";
+      const memory = memoryValues.reduce((a, b) => a + b, 0);
+      document.querySelector("#memory").textContent = memoryValues.length ? `${memory.toFixed(0)} MB` : "—";
+      document.querySelector("#memory-sub").textContent = `${memoryValues.length} running containers reporting memory`;
+      document.querySelector("#updated").textContent = `Updated ${new Date(data.generated_at).toLocaleTimeString()}`;
+      setConnection("Connected", "good");
+      renderServices(services);
+      renderHistory(data.history || []);
+      renderActionStatus(data.history || []);
+    }
+
+    async function refresh() {
+      if (!token) return;
+      try {
+        renderOverview(await api("/api/ops/overview"));
+      } catch (error) {
+        setConnection(error.message, "bad");
+        document.querySelector("#updated").textContent = "Unable to refresh";
+      }
+    }
+
+    async function loadLogs() {
+      if (!token) {
+        logBox.textContent = "Enter an operations token and connect first.";
+        return;
+      }
+      logBox.textContent = "Loading logs…";
+      try {
+        const data = await api(`/api/ops/logs?service=${encodeURIComponent(document.querySelector("#log-service").value)}`);
+        logBox.textContent = data.containers.map((container) => `--- ${container.name} ---\n${container.logs}`).join("\n\n") || "No container logs are available.";
+      } catch (error) {
+        logBox.textContent = error.message;
+      }
+    }
+
+    document.querySelector("#connect").addEventListener("click", async () => {
+      token = tokenInput.value.trim();
+      if (!token) {
+        setConnection("Enter your operations token", "warn");
+        return;
+      }
+      sessionStorage.setItem("opsToken", token);
+      await refresh();
+      clearInterval(pollHandle);
+      pollHandle = setInterval(refresh, 5000);
+    });
+    document.querySelector("#disconnect").addEventListener("click", () => {
+      clearInterval(pollHandle);
+      token = "";
+      tokenInput.value = "";
+      sessionStorage.removeItem("opsToken");
+      serviceRoot.replaceChildren(element("div", "empty", "Connect with your operations token to inspect services."));
+      historyRoot.replaceChildren(element("div", "empty", "No deployment history loaded."));
+      logBox.textContent = "Disconnected.";
+      activeOperationId = null;
+      document.querySelector("#action-status").textContent = "";
+      document.querySelector("#action-status").className = "notice";
+      setConnection("Not connected", "");
+    });
+    document.querySelector("#refresh").addEventListener("click", refresh);
+    document.querySelector("#load-logs").addEventListener("click", loadLogs);
+    document.querySelector("#log-service").addEventListener("change", loadLogs);
+    serviceRoot.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (!button || !token) return;
+      const { action, service } = button.dataset;
+      if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)} ${service}?`)) return;
+      button.disabled = true;
+      try {
+        const { operation } = await api("/api/ops/actions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, service })
+        });
+        activeOperationId = operation.id;
+        const actionStatus = document.querySelector("#action-status");
+        actionStatus.className = `notice ${operation.status}`;
+        actionStatus.textContent = `Action #${operation.id} ${service} · ${action} — ${operation.status}: ${operation.message}`;
+        await refresh();
+      } catch (error) {
+        const actionStatus = document.querySelector("#action-status");
+        actionStatus.className = "notice failed";
+        actionStatus.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    if (token) {
+      refresh();
+      pollHandle = setInterval(refresh, 5000);
+    }
+  </script>
+</body>
+</html>

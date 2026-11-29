@@ -1,0 +1,15 @@
+.env
+.env.*
+.git
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/*.sqlite3
+*.log
+services/
+database/
+ops/tests/
+ansible/
+k8s/
+README.md
+docker-compose.yml

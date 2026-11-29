@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your dashboard | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/dashboard.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page">
+    <div class="section-heading"><div><span class="eyebrow">Your account</span><h1 id="welcome">Welcome</h1><p>Keep track of your shopping, orders, and account.</p></div><a class="button button-quiet" href="/products.html">Browse products</a></div>
+    <section class="dashboard-grid">
+      <article class="stat-card"><span class="eyebrow">Orders</span><strong id="order-total" class="stat-number">—</strong><span class="muted">Orders on your account</span></article>
+      <article class="stat-card"><span class="eyebrow">Collection</span><strong id="product-total" class="stat-number">—</strong><span class="muted">Products available</span></article>
+      <article class="stat-card"><span class="eyebrow">Your cart</span><strong id="cart-total" class="stat-number">—</strong><span class="muted">Items ready when you are</span></article>
+    </section>
+    <section class="content-section">
+      <div class="section-heading"><div><h2>Recent orders</h2><p>Your latest order activity.</p></div><a href="/orders.html">View all orders →</a></div>
+      <div id="recent-orders" class="panel"><div class="loading">Loading your orders…</div></div>
+      <p id="dashboard-notice" class="notice" role="status"></p>
+    </section>
+  </main>
+  <footer class="site-footer">Morrow Store · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

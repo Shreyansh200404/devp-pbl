@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order management | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/admin-orders.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page">
+    <div class="section-heading"><div><span class="eyebrow">Administration</span><h1>Order management</h1><p>Review and update orders across customer accounts.</p></div><button id="refresh-admin-orders" class="button button-quiet" type="button">Refresh orders</button></div>
+    <div class="toolbar">
+      <label class="sr-only" for="order-search">Search orders</label><input id="order-search" class="field search-field" type="search" placeholder="Search reference, customer or item…">
+      <label class="sr-only" for="order-status-filter">Filter by status</label><select id="order-status-filter" class="select"><option value="">All statuses</option><option>PENDING</option><option>PROCESSING</option><option>SHIPPED</option><option>DELIVERED</option><option>CANCELLED</option></select>
+      <label class="sr-only" for="payment-status-filter">Filter by payment</label><select id="payment-status-filter" class="select"><option value="">All payments</option><option>UNPAID</option><option>SUCCESS</option><option>FAILED</option></select>
+      <label class="sr-only" for="payment-method-filter">Filter by payment method</label><select id="payment-method-filter" class="select"><option value="">All methods</option><option value="simulation">Simulation</option></select>
+      <label class="sr-only" for="order-sort">Sort orders</label><select id="order-sort" class="select"><option value="recent">Newest first</option><option value="oldest">Oldest first</option><option value="amount-high">Highest total</option><option value="amount-low">Lowest total</option></select>
+    </div>
+    <div class="toolbar"><label for="order-date-from">From</label><input id="order-date-from" class="field" type="date"><label for="order-date-to">To</label><input id="order-date-to" class="field" type="date"></div>
+    <div id="admin-orders-list"><div class="loading">Loading orders…</div></div>
+    <p id="admin-orders-notice" class="notice" role="status" aria-live="polite"></p>
+  </main>
+  <footer class="site-footer">Morrow Store administration · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

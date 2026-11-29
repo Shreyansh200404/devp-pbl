@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Product management | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/admin-products.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page">
+    <div class="section-heading"><div><span class="eyebrow">Administration</span><h1>Product management</h1><p>Create and maintain the live product catalog.</p></div><button id="refresh-admin-products" class="button button-quiet" type="button">Refresh list</button></div>
+    <section class="panel">
+      <h2 id="product-form-title">Add a product</h2>
+      <form id="product-form">
+        <input id="edit-product-id" type="hidden">
+        <div class="form-grid">
+          <div class="form-field"><label for="product-name">Product name</label><input id="product-name" class="field" maxlength="150" required></div>
+          <div class="form-field"><label for="product-price">Price (₹)</label><input id="product-price" class="field" type="number" min="0" step="0.01" required></div>
+          <div class="form-field"><label for="product-stock">Stock</label><input id="product-stock" class="field" type="number" min="0" step="1" required></div>
+          <div class="form-field"><label for="product-category">Category</label><input id="product-category" class="field" maxlength="100" value="General" required></div>
+          <div class="form-field"><label for="product-status">Status</label><select id="product-status" class="select"><option value="active">Active</option><option value="inactive">Archived</option></select></div>
+        </div>
+        <div class="form-field"><label for="product-description">Description</label><textarea id="product-description" maxlength="5000"></textarea></div>
+        <button id="save-product" class="button button-primary" type="submit">Add product</button>
+        <button id="cancel-edit" class="button button-quiet" type="button" hidden>Cancel edit</button>
+        <p id="admin-notice" class="notice" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section class="content-section">
+      <div class="toolbar">
+        <input id="admin-search" class="field search-field" type="search" placeholder="Search catalog…" aria-label="Search catalog">
+        <select id="admin-status-filter" class="select" aria-label="Filter by product status"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Archived</option></select>
+        <select id="admin-stock-filter" class="select" aria-label="Filter by stock"><option value="">All stock</option><option value="low">Low stock (5 or fewer)</option><option value="out">Out of stock</option></select>
+        <select id="admin-sort" class="select" aria-label="Sort products"><option value="recent">Recently added</option><option value="name">Name</option><option value="price-low">Price low to high</option><option value="price-high">Price high to low</option><option value="stock">Stock low to high</option></select>
+      </div>
+      <div id="admin-product-list"><div class="loading">Loading catalog…</div></div>
+    </section>
+  </main>
+  <footer class="site-footer">Morrow Store · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

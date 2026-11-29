@@ -1,0 +1,102 @@
+---
+- name: Prepare and deploy the automated microservices platform
+  hosts: local
+  become: true
+  gather_facts: true
+  vars:
+    project_dir: "{{ playbook_dir }}/.."
+    docker_repo_key: /etc/apt/keyrings/docker.asc
+    docker_repo: >-
+      deb [arch={{ docker_arch.stdout }} signed-by={{ docker_repo_key }}]
+      https://download.docker.com/linux/{{ ansible_distribution | lower }}
+      {{ ansible_distribution_release }} stable
+  tasks:
+    - name: Require a supported Debian-family host
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "Debian"
+        fail_msg: This playbook supports Debian and Ubuntu hosts.
+
+    - name: Install Docker repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+        state: present
+        update_cache: true
+
+    - name: Create the apt keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Install the official Docker apt signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg
+        dest: "{{ docker_repo_key }}"
+        mode: "0644"
+
+    - name: Read the host package architecture
+      ansible.builtin.command: dpkg --print-architecture
+      register: docker_arch
+      changed_when: false
+
+    - name: Configure the official Docker apt repository
+      ansible.builtin.apt_repository:
+        repo: "{{ docker_repo }}"
+        filename: docker
+        state: present
+        update_cache: true
+
+    - name: Install Docker Engine and Compose v2
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Enable and start Docker
+      ansible.builtin.service:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Check that the project environment file exists
+      ansible.builtin.stat:
+        path: "{{ project_dir }}/.env"
+      register: project_env
+
+    - name: Require local secrets before deployment
+      ansible.builtin.assert:
+        that:
+          - project_env.stat.exists
+        fail_msg: Create and populate {{ project_dir }}/.env using the README instructions.
+
+    - name: Validate the Compose configuration and required secrets
+      ansible.builtin.command: docker compose config --quiet
+      args:
+        chdir: "{{ project_dir }}"
+      changed_when: false
+
+    - name: Build and start the application
+      ansible.builtin.command: docker compose up --build -d
+      args:
+        chdir: "{{ project_dir }}"
+      changed_when: true
+
+    - name: Report deployed service state
+      ansible.builtin.command: docker compose ps
+      args:
+        chdir: "{{ project_dir }}"
+      register: compose_status
+      changed_when: false
+
+    - name: Show deployed services
+      ansible.builtin.debug:
+        var: compose_status.stdout_lines

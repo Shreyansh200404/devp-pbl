@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+  namespace: automated-platform
+data:
+  DB_HOST: mysql
+  DB_USER: root
+  RABBITMQ_HOST: rabbitmq

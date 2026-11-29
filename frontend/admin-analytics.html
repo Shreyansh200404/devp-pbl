@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Store analytics | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/admin-analytics.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page">
+    <div class="section-heading"><div><span class="eyebrow">Administration</span><h1>Store analytics</h1><p>Sales and order reports from recorded orders and completed simulated payments.</p></div><button id="refresh-analytics" class="button button-quiet" type="button">Refresh reports</button></div>
+    <div id="analytics-summary" class="dashboard-grid"><div class="loading">Loading analytics…</div></div>
+    <div class="analytics-grid content-section">
+      <section class="panel"><h2>Daily sales</h2><p class="muted">Successful simulated payments · last 7 days</p><div id="daily-chart" class="chart-bars"></div></section>
+      <section class="panel"><h2>Weekly sales</h2><p class="muted">Successful simulated payments · last 4 weeks</p><div id="weekly-chart" class="chart-bars"></div></section>
+      <section class="panel"><h2>Monthly sales</h2><p class="muted">Successful simulated payments · last 12 months</p><div id="monthly-chart" class="chart-bars"></div></section>
+      <section class="panel"><h2>Order status</h2><p class="muted">Current recorded orders</p><div id="status-chart" class="distribution"></div></section>
+      <section class="panel"><h2>Top-selling products</h2><div id="top-products"></div></section>
+      <section class="panel"><h2>Low stock</h2><div id="low-stock"></div></section>
+    </div>
+    <p id="analytics-notice" class="notice" role="status"></p>
+  </main>
+  <footer class="site-footer">Morrow Store administration · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

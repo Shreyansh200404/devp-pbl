@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create account | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/auth.js" defer></script>
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="page page-narrow">
+    <div class="auth-layout">
+      <section class="auth-card">
+        <span class="eyebrow">Join Morrow</span>
+        <h1>Create your account</h1>
+        <p class="muted">It only takes a moment to get started.</p>
+        <form id="register-form">
+          <div class="form-field"><label for="email">Email address</label><input class="field" id="email" name="email" type="email" autocomplete="email" required></div>
+          <div class="form-field"><label for="password">Password</label><input class="field" id="password" name="password" type="password" minlength="8" autocomplete="new-password" required><small class="muted">Use at least 8 characters.</small></div>
+          <button class="button button-primary" type="submit">Create account</button>
+          <p id="auth-notice" class="notice" role="status" aria-live="polite"></p>
+        </form>
+        <p class="muted">Already registered? <a href="/login.html">Log in</a></p>
+      </section>
+      <aside class="auth-aside"><span class="eyebrow">A better everyday</span><h2>Thoughtful finds, all in one place.</h2><p>Save your details securely and follow every order from your account.</p></aside>
+    </div>
+  </main>
+  <footer class="site-footer">Morrow Store · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

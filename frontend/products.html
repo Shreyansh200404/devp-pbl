@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shop the collection | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/products.js" defer></script>
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="page">
+    <div class="section-heading"><div><span class="eyebrow">Shop Morrow</span><h1>The collection</h1><p>Find something useful for your everyday.</p></div><button id="refresh-products" class="button button-quiet" type="button">Refresh products</button></div>
+    <div class="toolbar">
+      <label class="sr-only" for="product-search">Search products</label><input class="field search-field" id="product-search" type="search" placeholder="Search products…">
+      <label class="sr-only" for="sort-products">Sort products</label><select class="select" id="sort-products"><option value="recent">Recently added</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name: A to Z</option></select>
+      <label class="sr-only" for="category-filter">Filter by category</label><select class="select" id="category-filter"><option value="">All categories</option></select>
+      <label class="check-label"><input id="in-stock-only" type="checkbox"> In stock only</label>
+    </div>
+    <p id="products-notice" class="notice" role="status"></p>
+    <div id="products-grid" class="product-grid"><div class="loading">Loading products…</div></div>
+  </main>
+  <footer class="site-footer">Morrow Store · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

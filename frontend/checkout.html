@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/checkout.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page page-narrow">
+    <div class="section-heading"><div><span class="eyebrow">Review and place</span><h1>Checkout</h1><p>Prices and availability are checked by the order service when you place the order.</p></div></div>
+    <div class="cart-layout">
+      <section id="checkout-items" class="panel"><div class="loading">Loading checkout…</div></section>
+      <aside class="panel">
+        <h2>Order summary</h2>
+        <div id="checkout-summary"></div>
+        <button id="place-order" class="button button-primary" type="button">Place order</button>
+        <p id="checkout-notice" class="notice" role="status" aria-live="polite"></p>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer">Morrow Store · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

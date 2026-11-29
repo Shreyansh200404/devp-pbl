@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>User management | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/admin-users.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page">
+    <div class="section-heading"><div><span class="eyebrow">Administration</span><h1>User management</h1><p>Review registered accounts and manage administrator roles.</p></div><button id="refresh-users" class="button button-quiet" type="button">Refresh users</button></div>
+    <div class="toolbar"><label class="sr-only" for="user-search">Search users</label><input id="user-search" class="field search-field" type="search" placeholder="Search by email or user ID…"></div>
+    <div id="users-list"><div class="loading">Loading users…</div></div>
+    <p id="users-notice" class="notice" role="status" aria-live="polite"></p>
+  </main>
+  <footer class="site-footer">Morrow Store administration · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

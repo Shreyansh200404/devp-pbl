@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin dashboard | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/admin.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page">
+    <div class="section-heading">
+      <div><span class="eyebrow">Store administration</span><h1>Admin dashboard</h1><p>Overview of the live product catalog.</p></div>
+      <a class="button button-primary" href="/admin-products.html">Manage products</a>
+    </div>
+    <section class="dashboard-grid">
+      <article class="stat-card"><span class="eyebrow">Users</span><strong id="admin-user-total" class="stat-number">—</strong><span class="muted">Registered accounts</span></article>
+      <article class="stat-card"><span class="eyebrow">Products</span><strong id="admin-product-total" class="stat-number">—</strong><span class="muted">Active catalog items</span></article>
+      <article class="stat-card"><span class="eyebrow">Orders</span><strong id="admin-order-total" class="stat-number">—</strong><span class="muted">All recorded orders</span></article>
+      <article class="stat-card"><span class="eyebrow">Pending</span><strong id="admin-pending-total" class="stat-number">—</strong><span class="muted">Orders awaiting processing</span></article>
+      <article class="stat-card"><span class="eyebrow">Completed</span><strong id="admin-completed-total" class="stat-number">—</strong><span class="muted">Delivered orders</span></article>
+      <article class="stat-card"><span class="eyebrow">Cancelled</span><strong id="admin-cancelled-total" class="stat-number">—</strong><span class="muted">Cancelled orders</span></article>
+      <article class="stat-card"><span class="eyebrow">Revenue</span><strong id="admin-revenue-total" class="stat-number">—</strong><span class="muted">Successful simulated payments</span></article>
+      <article class="stat-card"><span class="eyebrow">Today's sales</span><strong id="admin-today-total" class="stat-number">—</strong><span class="muted">Successful payments today</span></article>
+      <article class="stat-card"><span class="eyebrow">Low stock</span><strong id="admin-low-stock-total" class="stat-number">—</strong><span class="muted">At or below your alert threshold</span></article>
+    </section>
+    <section class="content-section">
+      <div class="section-heading"><div><h2>Recently added</h2><p>Latest products returned by the catalog service.</p></div><a href="/admin-products.html">Open product management →</a></div>
+      <div id="admin-recent-products" class="panel"><div class="loading">Loading catalog…</div></div>
+      <div class="section-heading content-section"><div><h2>Recent orders</h2><p>Most recently recorded activity.</p></div><a href="/admin-orders.html">Manage orders →</a></div>
+      <div id="admin-recent-orders" class="panel"><div class="loading">Loading orders…</div></div>
+      <p id="admin-dashboard-notice" class="notice" role="status"></p>
+    </section>
+  </main>
+  <footer class="site-footer">Morrow Store administration · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>

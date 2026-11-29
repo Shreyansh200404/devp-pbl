@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin settings | Morrow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/common.js" defer></script>
+  <script src="/js/admin-settings.js" defer></script>
+</head>
+<body data-protected="true">
+  <div id="site-header"></div>
+  <main class="page page-narrow">
+    <div class="section-heading"><div><span class="eyebrow">Administration</span><h1>Admin settings</h1><p>Configure this browser's store management view.</p></div></div>
+    <section class="panel">
+      <div class="form-field"><label for="low-stock-threshold">Low-stock alert threshold</label><input id="low-stock-threshold" class="field" type="number" min="0" max="10000" step="1"><small class="muted">Used for low-stock highlighting in product and analytics pages. Stored only in this browser.</small></div>
+      <div class="form-field"><label><input id="compact-tables" type="checkbox"> Use compact admin tables</label></div>
+      <button id="save-settings" class="button button-primary" type="button">Save preferences</button>
+      <p id="settings-notice" class="notice" role="status" aria-live="polite"></p>
+    </section>
+    <section class="panel">
+      <h2>Service boundaries</h2>
+      <p class="muted">User accounts and roles are managed by Auth. Catalog and stock are managed by Products. Orders and simulated payment history are managed by Orders. Operational container actions use the separate protected operations token on <a href="/ops.html">Platform operations</a>.</p>
+    </section>
+  </main>
+  <footer class="site-footer">Morrow Store administration · <a href="/ops.html">Platform operations</a></footer>
+</body>
+</html>
