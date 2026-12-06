@@ -13,5 +13,5 @@ COPY --from=builder /install /usr/local
 COPY . .
 RUN addgroup --system --gid 10001 app && adduser --system --uid 10001 --ingroup app app \
     && mkdir -p /data && chown app:app /data
-USER app
+USER 10001:10001
 CMD ["python","app.py"]

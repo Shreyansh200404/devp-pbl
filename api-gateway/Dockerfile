@@ -1,6 +1,6 @@
 FROM nginxinc/nginx-unprivileged:1.29-alpine
-USER root
+USER 0:0
 RUN apk upgrade --no-cache
-USER nginx
+USER 101:101
 COPY api-gateway/nginx.conf /etc/nginx/conf.d/default.conf
 COPY frontend/ /usr/share/nginx/html/
