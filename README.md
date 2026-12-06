@@ -29,6 +29,12 @@ Do not overwrite an existing `.env`. If you do not have one yet, create it from 
 cp .env.example .env
 ```
 
+On Linux, set the Docker socket's group ID in the shell before starting Compose so the non-root operations container can access the host Docker API:
+
+```bash
+export DOCKER_GID="$(stat -c '%g' /var/run/docker.sock)"
+```
+
 Add or update the following keys in `.env`. For a **new database volume**, set `DB_PASSWORD` and `MYSQL_ROOT_PASSWORD` to the same random value. For an existing MySQL volume created by the original project, keep `DB_PASSWORD=rootpass` (the original configured password) until you intentionally rotate the stored MySQL root credential; changing `MYSQL_ROOT_PASSWORD` alone does not change an initialized volume. Use a new random value for each other password/token; the RabbitMQ password should be hexadecimal so it is safe in the AMQP URL.
 
 ```dotenv

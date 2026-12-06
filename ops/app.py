@@ -52,6 +52,7 @@ def docker_client():
 def docker_cli_environment():
     environment = os.environ.copy()
     environment["DOCKER_HOST"] = docker_host()
+    environment["COMPOSE_PROJECT_NAME"] = PROJECT
     environment.pop("DOCKER_CONTEXT", None)
     return environment
 

@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Export Docker socket group ID
+        run: echo "DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
@@ -133,6 +135,7 @@ jobs:
           tags: ${{ steps.image.outputs.ref }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          pull: true
       - name: Scan image for high and critical vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         env:
@@ -141,7 +144,7 @@ jobs:
           image-ref: ${{ steps.image.outputs.ref }}
           format: table
           output: trivy-${{ matrix.image }}-report.txt
-          scanners: vuln
+          scanners: vuln,misconfig
           vuln-type: os,library
           severity: HIGH,CRITICAL
           exit-code: "1"

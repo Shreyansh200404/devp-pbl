@@ -155,6 +155,12 @@ class OperationsApiTests(unittest.TestCase):
             base_url="unix:///var/run/docker.sock", version="auto"
         )
 
+    def test_docker_cli_environment_uses_configured_compose_project(self):
+        with patch.object(ops_module, "PROJECT", "project12-validation"):
+            environment = ops_module.docker_cli_environment()
+
+        self.assertEqual(environment["COMPOSE_PROJECT_NAME"], "project12-validation")
+
     def test_compose_container_lookup_filters_project_and_service_labels(self):
         client = Mock()
         containers = [Mock()]
