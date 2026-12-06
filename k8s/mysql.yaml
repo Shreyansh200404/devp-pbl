@@ -8,6 +8,7 @@ data:
     CREATE DATABASE IF NOT EXISTS auth_db;
     CREATE DATABASE IF NOT EXISTS products_db;
     CREATE DATABASE IF NOT EXISTS orders_db;
+
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -20,6 +21,7 @@ spec:
   resources:
     requests:
       storage: 2Gi
+
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -28,48 +30,78 @@ metadata:
   namespace: automated-platform
 spec:
   replicas: 1
+
+  # Stop the old MySQL pod before starting a replacement.
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: mysql
+
   template:
     metadata:
       labels:
         app: mysql
+
     spec:
+      terminationGracePeriodSeconds: 60
+
       containers:
         - name: mysql
           image: mysql:8.4
+          imagePullPolicy: IfNotPresent
+
           ports:
             - name: mysql
               containerPort: 3306
+              protocol: TCP
+
           env:
             - name: MYSQL_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: automated-platform-secrets
                   key: MYSQL_ROOT_PASSWORD
+
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
+
             - name: init
               mountPath: /docker-entrypoint-initdb.d
               readOnly: true
+
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+
           readinessProbe:
             exec:
               command:
                 - sh
                 - -c
                 - mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"
-            initialDelaySeconds: 10
-            periodSeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+
           livenessProbe:
             exec:
               command:
                 - sh
                 - -c
                 - mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"
-            initialDelaySeconds: 30
-            periodSeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+
           resources:
             requests:
               cpu: 250m
@@ -77,13 +109,16 @@ spec:
             limits:
               cpu: "1"
               memory: 1Gi
+
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: mysql-data
+
         - name: init
           configMap:
             name: mysql-init
+
 ---
 apiVersion: v1
 kind: Service
@@ -91,9 +126,11 @@ metadata:
   name: mysql
   namespace: automated-platform
 spec:
+  type: ClusterIP
   selector:
     app: mysql
   ports:
     - name: mysql
       port: 3306
       targetPort: mysql
+      protocol: TCP
