@@ -8,6 +8,8 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import docker
 from flask import Flask, jsonify, request
@@ -32,6 +34,8 @@ HPA_MIN_REPLICAS = 2
 HPA_MAX_REPLICAS = 8
 MAX_REPLICAS = 8
 action_lock = threading.Lock()
+pipeline_cache_lock = threading.Lock()
+pipeline_cache = {"expires_at": 0.0, "payload": None}
 
 if RUNTIME not in {"docker", "kubernetes"}:
     raise RuntimeError("OPS_RUNTIME must be 'docker' or 'kubernetes'")
@@ -277,11 +281,20 @@ def kube_snapshot():
             for container in pod.spec.containers
             if container.resources and container.resources.limits
         )
+        pod_containers = pod.spec.containers
+        if not isinstance(pod_containers, list):
+            pod_containers = []
         services.append(
             {
                 "id": (pod.metadata.uid or name)[:12],
                 "name": name,
                 "service": service,
+                "image": ", ".join(
+                    container.image
+                    for container in pod_containers
+                    if isinstance(container.image, str)
+                    and container.image
+                ),
                 "status": "running" if phase == "running" else phase,
                 "health": health,
                 "cpu_percent": round(cpu_used / cpu_requested * 100, 2)
@@ -298,11 +311,20 @@ def kube_snapshot():
         if service in services_with_pods:
             continue
         replicas = deployment.spec.replicas or 0
+        deployment_containers = deployment.spec.template.spec.containers
+        if not isinstance(deployment_containers, list):
+            deployment_containers = []
         services.append(
             {
                 "id": f"{service}-deployment",
                 "name": deployment.metadata.name,
                 "service": service,
+                "image": ", ".join(
+                    container.image
+                    for container in deployment_containers
+                    if isinstance(container.image, str)
+                    and container.image
+                ),
                 "status": "stopped" if replicas == 0 else "starting",
                 "health": "stopped" if replicas == 0 else "starting",
                 "cpu_percent": None,
@@ -666,6 +688,7 @@ def service_snapshot(client, service):
             "id": container.short_id,
             "name": container.name,
             "service": service,
+            "image": (container.attrs.get("Config") or {}).get("Image", "unknown"),
             "status": state.get("Status", container.status),
             "health": health,
             "cpu_percent": None,
@@ -721,6 +744,82 @@ def overview():
         runtime=RUNTIME,
         generated_at=datetime.now(timezone.utc).isoformat(),
     )
+
+
+@app.get("/api/ops/pipeline")
+def pipeline_status():
+    repository = os.getenv("GITHUB_REPOSITORY", "").strip()
+    token = os.getenv("GITHUB_ACTIONS_TOKEN", "")
+    if not repository or not token:
+        return jsonify(
+            configured=False,
+            repository=repository or None,
+            runs=[],
+            message="Configure GITHUB_REPOSITORY and a read-only GITHUB_ACTIONS_TOKEN to show GitHub Actions runs.",
+        )
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        return jsonify(error="GITHUB_REPOSITORY must use owner/repository format"), 500
+
+    now = time.monotonic()
+    with pipeline_cache_lock:
+        if pipeline_cache["payload"] and pipeline_cache["expires_at"] > now:
+            return jsonify(pipeline_cache["payload"])
+        request = Request(
+            f"https://api.github.com/repos/{repository}/actions/runs?per_page=10",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "User-Agent": "automated-microservices-platform",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        try:
+            with urlopen(request, timeout=5) as response:
+                body = json.loads(response.read(1_000_001))
+        except HTTPError as error:
+            app.logger.warning("GitHub Actions status request failed with HTTP %s", error.code)
+            return jsonify(error=f"GitHub Actions status request failed (HTTP {error.code})"), 503
+        except (URLError, TimeoutError, OSError):
+            app.logger.exception("GitHub Actions status request failed")
+            return jsonify(error="GitHub Actions status is temporarily unavailable"), 503
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            app.logger.exception("GitHub Actions returned an invalid response")
+            return jsonify(error="GitHub Actions returned an invalid response"), 502
+
+        workflow_runs = body.get("workflow_runs") if isinstance(body, dict) else None
+        if not isinstance(workflow_runs, list):
+            return jsonify(error="GitHub Actions returned an unexpected response"), 502
+        runs = []
+        for item in workflow_runs[:10]:
+            if not isinstance(item, dict):
+                continue
+            run_id = item.get("id")
+            runs.append(
+                {
+                    "id": run_id,
+                    "name": str(item.get("name") or "Workflow")[:150],
+                    "title": str(item.get("display_title") or "")[:200],
+                    "branch": str(item.get("head_branch") or "")[:150],
+                    "sha": str(item.get("head_sha") or "")[:40],
+                    "status": str(item.get("status") or "unknown")[:30],
+                    "conclusion": str(item.get("conclusion") or "")[:30],
+                    "created_at": str(item.get("created_at") or "")[:64],
+                    "url": (
+                        f"https://github.com/{repository}/actions/runs/{run_id}"
+                        if isinstance(run_id, int)
+                        else None
+                    ),
+                }
+            )
+        payload = {
+            "configured": True,
+            "repository": repository,
+            "runs": runs,
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+        }
+        pipeline_cache["expires_at"] = now + 60
+        pipeline_cache["payload"] = payload
+        return jsonify(payload)
 
 
 def recent_history(limit=30):

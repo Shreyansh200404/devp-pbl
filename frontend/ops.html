@@ -15,6 +15,7 @@
     .layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(330px,1fr);gap:16px;align-items:start}.panel{padding:18px;margin-bottom:16px}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}.panel h2{font-size:15px;margin:0;font-weight:650}.subhead{color:var(--muted);font-size:12px;margin-top:3px}.services{display:grid;gap:9px}.service{display:grid;grid-template-columns:minmax(105px,1fr) minmax(90px,1.2fr) minmax(120px,1.15fr) minmax(120px,1.15fr) auto;align-items:center;gap:13px;border:1px solid rgba(43,58,82,.75);background:rgba(9,15,28,.32);border-radius:10px;padding:11px 12px}.service-name{font-weight:620}.service-id{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis}.state{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}.dot{width:7px;height:7px;border-radius:50%;background:#697890}.dot.good{background:var(--green);box-shadow:0 0 9px #57d3a070}.dot.warn{background:var(--amber)}.dot.bad{background:var(--red)}.bar-label{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-bottom:4px}.bar{height:5px;background:#26344b;border-radius:9px;overflow:hidden}.bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,#6e99ff,#68d5ba);border-radius:inherit}    .service-actions{display:flex;flex-wrap:wrap;gap:5px}.service-actions button{font-size:11px;padding:5px 7px}.service-actions .select{font-size:11px;padding:5px 7px}.service-actions .danger{color:#ffabb2}.empty{padding:26px;color:var(--muted);text-align:center;border:1px dashed var(--line);border-radius:10px}
     .history{display:grid;gap:8px}.event{display:grid;grid-template-columns:75px 1fr auto;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;background:rgba(8,14,26,.36);font-size:12px}.event time{color:var(--muted);font-size:11px}.event-message{color:#c6d0e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.event-status{font-size:10px;text-transform:uppercase;letter-spacing:.05em}.event-status.succeeded{color:var(--green)}.event-status.failed{color:var(--red)}.event-status.queued,.event-status.running{color:var(--amber)}.notice.succeeded{color:var(--green)}.notice.failed{color:var(--red)}.notice.queued,.notice.running{color:var(--amber)}
     .event-status.firing{color:var(--red)}.event-status.resolved{color:var(--green)}
+    .event-status.success{color:var(--green)}.event-status.failure,.event-status.cancelled,.event-status.timed_out{color:var(--red)}
     pre{background:#0a1020;border:1px solid var(--line);padding:12px;border-radius:9px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:#c9d6eb;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.select{background:#0a1020;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:7px 8px}.notice{font-size:12px;color:var(--muted);margin-top:10px}.error{color:var(--red)}.loading{color:var(--muted);font-size:13px;padding:20px;text-align:center}
     @media(max-width:1050px){.layout{grid-template-columns:1fr}.service{grid-template-columns:minmax(100px,1fr) minmax(85px,1.2fr) minmax(110px,1.2fr) minmax(110px,1.2fr) auto}}
     @media(max-width:760px){.wrap{padding:20px 14px 40px}.topbar{align-items:flex-start}.top-actions{flex-direction:column;align-items:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.service{grid-template-columns:1fr 1fr;gap:9px}.service-actions{grid-column:1/-1}.service-actions button{flex:1}.auth{flex-wrap:wrap}.auth input{flex-basis:100%}.auth-note{flex-basis:100%;margin:0}.event{grid-template-columns:60px 1fr auto}}
@@ -49,6 +50,10 @@
           <div class="history" id="history"><div class="empty">No deployment history loaded.</div></div>
         </section>
         <section class="panel">
+          <div class="panel-head"><div><h2>GitHub Actions</h2><div class="subhead" id="pipeline-caption">Latest workflow runs from GitHub</div></div></div>
+          <div class="history" id="pipeline"><div class="empty">Connect to load workflow status.</div></div>
+        </section>
+        <section class="panel">
           <div class="panel-head"><div><h2>Monitoring alerts</h2><div class="subhead">Prometheus alerts received by Alertmanager</div></div></div>
           <div class="history" id="alerts"><div class="empty">No alerts loaded.</div></div>
         </section>
@@ -72,10 +77,12 @@
     const tokenInput = document.querySelector("#token");
     const serviceRoot = document.querySelector("#services");
     const historyRoot = document.querySelector("#history");
+    const pipelineRoot = document.querySelector("#pipeline");
     const logBox = document.querySelector("#logs");
     let token = sessionStorage.getItem("opsToken") || "";
     let pollHandle;
     let activeOperationId = null;
+    let nextPipelineRefresh = 0;
     tokenInput.value = token;
 
     function element(tag, className, text) {
@@ -137,7 +144,11 @@
       for (const service of services) {
         const row = element("article", "service");
         const name = element("div");
-        name.append(element("div", "service-name", service.service), element("div", "service-id", service.name));
+        name.append(
+          element("div", "service-name", service.service),
+          element("div", "service-id", service.name),
+          element("div", "service-id", service.image || "Image reference unavailable")
+        );
         const state = element("div", "state");
         state.append(element("i", `dot ${statusClass(service)}`), document.createTextNode(`${service.health} · ${service.status}`));
         const cpu = element("div");
@@ -229,6 +240,41 @@
       }
     }
 
+    function renderPipeline(data) {
+      pipelineRoot.replaceChildren();
+      const caption = document.querySelector("#pipeline-caption");
+      if (!data.configured) {
+        caption.textContent = "GitHub Actions integration not configured";
+        pipelineRoot.append(element("div", "empty", data.message));
+        return;
+      }
+      caption.textContent = `${data.repository} · fetched ${new Date(data.fetched_at).toLocaleTimeString()}`;
+      if (!data.runs.length) {
+        pipelineRoot.append(element("div", "empty", "GitHub reports no workflow runs."));
+        return;
+      }
+      for (const run of data.runs) {
+        const event = element("div", "event");
+        const time = element("time", "", run.created_at ? new Date(run.created_at).toLocaleTimeString() : "—");
+        const title = `${run.name} · ${run.branch} · ${run.sha.slice(0, 7)}${run.title ? ` — ${run.title}` : ""}`;
+        const summary = element("div", "event-message", title);
+        const statusText = run.status === "completed" ? run.conclusion || "completed" : run.status;
+        const status = element("span", `event-status ${statusText}`, statusText);
+        if (run.url) {
+          const link = element("a", "link");
+          link.href = run.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.setAttribute("aria-label", `Open ${run.name} run ${run.id} on GitHub`);
+          link.append(time.cloneNode(true));
+          event.append(link, summary, status);
+        } else {
+          event.append(time, summary, status);
+        }
+        pipelineRoot.append(event);
+      }
+    }
+
     function renderActionStatus(history) {
       if (activeOperationId === null) return;
       const operation = history.find((item) => item.id === activeOperationId);
@@ -274,6 +320,15 @@
       if (!token) return;
       try {
         renderOverview(await api("/api/ops/overview"));
+        if (Date.now() >= nextPipelineRefresh) {
+          nextPipelineRefresh = Date.now() + 60000;
+          try {
+            renderPipeline(await api("/api/ops/pipeline"));
+          } catch (error) {
+            document.querySelector("#pipeline-caption").textContent = "GitHub Actions status unavailable";
+            pipelineRoot.replaceChildren(element("div", "empty error", error.message));
+          }
+        }
       } catch (error) {
         setConnection(error.message, "bad");
         document.querySelector("#updated").textContent = "Unable to refresh";
@@ -312,6 +367,9 @@
       sessionStorage.removeItem("opsToken");
       serviceRoot.replaceChildren(element("div", "empty", "Connect with your operations token to inspect services."));
       historyRoot.replaceChildren(element("div", "empty", "No deployment history loaded."));
+      pipelineRoot.replaceChildren(element("div", "empty", "Disconnected."));
+      document.querySelector("#pipeline-caption").textContent = "Latest workflow runs from GitHub";
+      nextPipelineRefresh = 0;
       logBox.textContent = "Disconnected.";
       activeOperationId = null;
       document.querySelector("#action-status").textContent = "";

@@ -88,7 +88,21 @@
       ansible.builtin.command: docker compose up --build -d
       args:
         chdir: "{{ project_dir }}"
-      changed_when: true
+      register: compose_up
+      changed_when: >-
+        'Started' in compose_up.stdout or
+        'Recreated' in compose_up.stdout or
+        'Built' in compose_up.stdout
+
+    - name: Verify the application gateway is healthy
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/
+        status_code: 200
+      register: gateway_health
+      retries: 20
+      delay: 3
+      until: gateway_health.status == 200
+      changed_when: false
 
     - name: Report deployed service state
       ansible.builtin.command: docker compose ps

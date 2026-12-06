@@ -3,7 +3,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 import jwt
 import mysql.connector
@@ -24,8 +24,8 @@ SECRET = os.getenv("JWT_SECRET", "local-demo-secret-change-me")
 
 def db():
     return mysql.connector.connect(
-        host="mysql",
-        user="root",
+        host=os.getenv("DB_HOST", "mysql"),
+        user=os.getenv("DB_USER", "root"),
         password=os.getenv("DB_PASSWORD", "rootpass"),
         database="orders_db",
     )

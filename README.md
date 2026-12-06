@@ -40,6 +40,8 @@ RABBITMQ_USER=platform
 RABBITMQ_PASSWORD=<random hexadecimal password>
 DASHBOARD_BIND_ADDRESS=127.0.0.1
 GRAFANA_ADMIN_PASSWORD=<unique strong Grafana password for observability>
+GITHUB_REPOSITORY=Shreyansh200404/devp-pbl
+GITHUB_ACTIONS_TOKEN=<optional token with Actions read access>
 ```
 
 Generate random hexadecimal values with `python3 -c 'import secrets; print(secrets.token_hex(32))'`. Compose preserves the original `rootpass` database default for existing volumes, and `guest` RabbitMQ credentials for backward-compatible local startup; replace these for new installs and keep `.env` private (`chmod 600 .env`). Never commit it.
@@ -65,7 +67,7 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml config 
 docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build -d
 ```
 
-Open Grafana at [http://localhost:3000](http://localhost:3000) (`admin` plus your configured Grafana password). Prometheus and Alertmanager are available on localhost ports 9090 and 9093. The provisioned **Microservices Platform** dashboard graphs real request rate, 5xx ratio, p95 latency, and host CPU/memory. Service `/metrics` endpoints are private to the Compose network. Promtail reads Docker JSON log files through a read-only host mount; it does not mount the Docker socket. Alertmanager forwards fired/resolved alerts to the private Ops service, where authenticated dashboard users can inspect incident history. The `node-exporter` host metrics are most complete on Linux; Docker Desktop reports its Linux VM rather than the underlying desktop OS.
+Open Grafana at [http://localhost:3000](http://localhost:3000) (`admin` plus your configured Grafana password). Prometheus and Alertmanager are available on localhost ports 9090 and 9093. The provisioned **Microservices Platform** dashboard graphs real request rate, 5xx ratio, p95 latency, and host CPU/memory. Service `/metrics` endpoints are private to the Compose network. Promtail reads Docker JSON log files through a read-only host mount; it does not mount the Docker socket. Alertmanager forwards fired/resolved alerts to the private Ops service, where authenticated dashboard users can inspect incident history. Set `GITHUB_REPOSITORY` and a fine-grained `GITHUB_ACTIONS_TOKEN` with **Actions: read** to show real workflow runs in the operations dashboard; without them the dashboard explicitly reports that the integration is unconfigured. The `node-exporter` host metrics are most complete on Linux; Docker Desktop reports its Linux VM rather than the underlying desktop OS.
 
 Stop the optional monitoring services without stopping the store:
 
@@ -143,7 +145,7 @@ docker compose down
 
 ## Kubernetes deployment
 
-The Kubernetes manifests deploy the same application, MySQL, Redis, RabbitMQ, and a namespace-scoped operations API. The dashboard can monitor pod readiness/logs/resources and perform rollout restart, stop, deploy, and ReplicaSet rollback actions. CPU and memory figures require Metrics Server; HPA also requires the cluster metrics API.
+The Kubernetes manifests deploy the same application, MySQL, Redis, RabbitMQ, and a namespace-scoped operations API. Local manifests use the `:local` image tags shown below; CI replaces those references with lowercase GHCR images tagged with the commit SHA. The dashboard reports actual image refs, pod readiness/logs/resources, and deployment actions/history. CPU and memory figures require Metrics Server; HPA also requires the cluster metrics API.
 
 For a local Minikube cluster:
 
@@ -196,15 +198,17 @@ ansible-playbook -i ansible/inventory.ini ansible/site.yml --ask-become-pass
 
 ## GitHub Actions CI/CD
 
-`.github/workflows/ci.yml` compiles and tests the Python services, validates Compose, and builds/pushes service, gateway, and operations images to GHCR on pushes to `main` and manual runs.
+`.github/workflows/ci.yml` lints and tests the Python services, audits Python dependencies, validates Dockerfiles, Compose and Kustomize, runs API health checks against a real Compose stack, then builds and scans the shared service, gateway, and operations images. Trivy reports high and critical findings and blocks critical findings. GHCR owner/repository paths are lowercased dynamically. Commit-SHA tags are pushed on non-PR runs, and `latest` is pushed only from `main`.
 
-To enable Kubernetes deployment, configure repository variable `ENABLE_K8S_DEPLOY=true`, repository variable `RABBITMQ_USER`, and these Actions secrets:
+Kubernetes deployment is disabled unless explicitly enabled. To configure staging, set repository/environment variable `ENABLE_STAGING_DEPLOY=true`; to configure production, set `ENABLE_PRODUCTION_DEPLOY=true` and configure required reviewers for the GitHub `production` environment. Production runs only after a successful staging deployment when staging is enabled, and the environment approval gate must be satisfied. Configure `RABBITMQ_USER` as an Actions variable and these Actions secrets in each enabled environment:
 
-- `KUBECONFIG_B64`: base64-encoded kubeconfig for the target cluster
+- `KUBECONFIG_B64`: base64-encoded kubeconfig for that target cluster
 - `MYSQL_ROOT_PASSWORD`, `JWT_SECRET`, `RABBITMQ_PASSWORD`, and `OPS_API_TOKEN`
-- `GHCR_PULL_TOKEN`: a long-lived token with read access to the published GHCR packages
+- `GHCR_PULL_TOKEN`: a narrowly scoped token with read access to the published GHCR packages
 
-Once enabled, pushes to `main` and manual workflow runs apply the manifests, refresh the Kubernetes Secret, and roll out images tagged with the commit SHA. Keep the kubeconfig and registry token narrowly scoped.
+When enabled, pushes to `main` apply manifests, refresh Kubernetes Secrets, deploy SHA-pinned images, wait for every deployment rollout, and check gateway health. A failed rollout triggers an attempt to restore the previous application Deployment revisions. No cluster is contacted unless its deployment variable is enabled and its kubeconfig secret is present. Use separate kubeconfigs and secrets for staging and production.
+
+The `.env.example` contains placeholders only. Any credentials previously committed in an example file should be rotated, and removing them from the current file does not erase them from Git history.
 
 ## Tests
 
@@ -212,6 +216,9 @@ Once enabled, pushes to `main` and manual workflow runs apply the manifests, ref
 python3 -m pip install -r services/requirements.txt -r ops/requirements.txt
 python3 -m compileall -q services ops
 python3 -m unittest discover -s ops/tests -v
+python3 -m unittest discover -s services/tests -v
+docker compose config --quiet
+kubectl kustomize k8s/ >/tmp/platform-k8s.yaml
 ```
 
 This is a demonstration project, not a production-ready control plane. Before production use, replace local secrets with managed secret storage, add TLS and rate limits, apply hardened network policies, back up persistent data, and review the privileged local Docker-socket deployment model.

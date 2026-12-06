@@ -23,8 +23,8 @@ SECRET = os.getenv("JWT_SECRET", "local-demo-secret-change-me")
 
 def db():
     return mysql.connector.connect(
-        host="mysql",
-        user="root",
+        host=os.getenv("DB_HOST", "mysql"),
+        user=os.getenv("DB_USER", "root"),
         password=os.getenv("DB_PASSWORD", "rootpass"),
         database="auth_db",
     )

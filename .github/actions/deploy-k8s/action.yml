@@ -1,0 +1,126 @@
+name: Deploy Kubernetes release
+description: Apply application secrets and images, verify health, and roll back failed application rollouts.
+inputs:
+  kubeconfig-b64:
+    description: Base64-encoded kubeconfig for the target cluster
+    required: true
+  mysql-root-password:
+    description: MySQL root password
+    required: true
+  jwt-secret:
+    description: JWT signing secret
+    required: true
+  rabbitmq-user:
+    description: RabbitMQ username
+    required: true
+  rabbitmq-password:
+    description: RabbitMQ password
+    required: true
+  ops-api-token:
+    description: Platform operations API token
+    required: true
+  ghcr-pull-token:
+    description: GHCR token with read access to the platform packages
+    required: true
+  image-prefix:
+    description: GHCR owner/repository prefix
+    required: true
+  image-tag:
+    description: Commit SHA image tag
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: azure/setup-kubectl@v4
+    - name: Configure cluster credentials
+      shell: bash
+      env:
+        KUBECONFIG_B64: ${{ inputs.kubeconfig-b64 }}
+      run: |
+        test -n "$KUBECONFIG_B64" || { echo "KUBECONFIG_B64 is required"; exit 1; }
+        mkdir -p "$HOME/.kube"
+        printf '%s' "$KUBECONFIG_B64" | base64 --decode > "$HOME/.kube/config"
+        chmod 600 "$HOME/.kube/config"
+        echo "KUBECONFIG=$HOME/.kube/config" >> "$GITHUB_ENV"
+        kubectl cluster-info
+    - name: Apply namespace secrets and registry credentials
+      shell: bash
+      env:
+        MYSQL_ROOT_PASSWORD: ${{ inputs.mysql-root-password }}
+        JWT_SECRET: ${{ inputs.jwt-secret }}
+        RABBITMQ_USER: ${{ inputs.rabbitmq-user }}
+        RABBITMQ_PASSWORD: ${{ inputs.rabbitmq-password }}
+        OPS_API_TOKEN: ${{ inputs.ops-api-token }}
+        GHCR_PULL_TOKEN: ${{ inputs.ghcr-pull-token }}
+        GHCR_USERNAME: ${{ github.actor }}
+      run: |
+        test -n "$MYSQL_ROOT_PASSWORD" || { echo "MYSQL_ROOT_PASSWORD is required"; exit 1; }
+        test -n "$JWT_SECRET" || { echo "JWT_SECRET is required"; exit 1; }
+        test -n "$RABBITMQ_USER" || { echo "RABBITMQ_USER is required"; exit 1; }
+        test -n "$RABBITMQ_PASSWORD" || { echo "RABBITMQ_PASSWORD is required"; exit 1; }
+        test -n "$OPS_API_TOKEN" || { echo "OPS_API_TOKEN is required"; exit 1; }
+        test -n "$GHCR_PULL_TOKEN" || { echo "GHCR_PULL_TOKEN is required"; exit 1; }
+        kubectl apply -f k8s/namespace.yaml
+        kubectl create secret generic automated-platform-secrets \
+          --namespace automated-platform \
+          --from-literal=MYSQL_ROOT_PASSWORD="$MYSQL_ROOT_PASSWORD" \
+          --from-literal=DB_PASSWORD="$MYSQL_ROOT_PASSWORD" \
+          --from-literal=JWT_SECRET="$JWT_SECRET" \
+          --from-literal=RABBITMQ_USER="$RABBITMQ_USER" \
+          --from-literal=RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
+          --from-literal=OPS_API_TOKEN="$OPS_API_TOKEN" \
+          --dry-run=client -o yaml | kubectl apply -f -
+        kubectl create secret docker-registry ghcr-auth \
+          --namespace automated-platform \
+          --docker-server=ghcr.io \
+          --docker-username="$(printf '%s' "$GHCR_USERNAME" | tr '[:upper:]' '[:lower:]')" \
+          --docker-password="$GHCR_PULL_TOKEN" \
+          --dry-run=client -o yaml | kubectl apply -f -
+        kubectl create serviceaccount platform-ops \
+          --namespace automated-platform \
+          --dry-run=client -o yaml | kubectl apply -f -
+        for account in default platform-ops; do
+          kubectl patch serviceaccount "$account" \
+            --namespace automated-platform \
+            -p '{"imagePullSecrets":[{"name":"ghcr-auth"}]}'
+        done
+    - name: Apply manifests and release images
+      id: rollout
+      shell: bash
+      env:
+        IMAGE_PREFIX: ${{ inputs.image-prefix }}
+        IMAGE_TAG: ${{ inputs.image-tag }}
+      run: |
+        IMAGE_PREFIX="$(printf '%s' "$IMAGE_PREFIX" | tr '[:upper:]' '[:lower:]')"
+        if ! printf '%s\n' "$IMAGE_PREFIX" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+$'; then
+          echo "IMAGE_PREFIX must be a lowercase ghcr.io/owner/repository path"
+          exit 1
+        fi
+        if ! printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[0-9a-f]{40}$'; then
+          echo "IMAGE_TAG must be a full Git commit SHA"
+          exit 1
+        fi
+        kubectl kustomize k8s/ | sed \
+          -e "s|image: automated-platform-service:local|image: $IMAGE_PREFIX/service:$IMAGE_TAG|g" \
+          -e "s|image: automated-platform-gateway:local|image: $IMAGE_PREFIX/gateway:$IMAGE_TAG|g" \
+          -e "s|image: automated-platform-ops:local|image: $IMAGE_PREFIX/ops:$IMAGE_TAG|g" \
+          | kubectl apply -f -
+        for deployment in mysql redis rabbitmq auth products orders payments notifications gateway ops; do
+          kubectl rollout status "deployment/$deployment" -n automated-platform --timeout=300s
+        done
+        kubectl exec deployment/gateway -n automated-platform -- wget -q -O /dev/null http://127.0.0.1:8080/
+    - name: Roll back failed application rollouts
+      if: failure() && steps.rollout.outcome == 'failure'
+      shell: bash
+      run: |
+        failed=0
+        for deployment in auth products orders payments notifications gateway ops; do
+          if kubectl get deployment "$deployment" -n automated-platform >/dev/null 2>&1; then
+            kubectl rollout undo "deployment/$deployment" -n automated-platform || failed=1
+          fi
+        done
+        if [ "$failed" -ne 0 ]; then
+          echo "One or more rollbacks could not be completed; inspect deployment history and cluster events."
+          exit 1
+        fi
+        echo "Application deployments were rolled back to their previous revisions."

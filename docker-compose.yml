@@ -36,7 +36,7 @@ services:
       retries: 12
   auth:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-auth:local
-    build: {context: ./services, dockerfile: Dockerfile, network: host}
+    build: {context: ./services, dockerfile: Dockerfile}
     command: ["python","auth/app.py"]
     environment:
       DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
@@ -51,7 +51,7 @@ services:
       retries: 5
   products:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-products:local
-    build: {context: ./services, dockerfile: Dockerfile, network: host}
+    build: {context: ./services, dockerfile: Dockerfile}
     command: ["python","products/app.py"]
     environment:
       DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
@@ -69,7 +69,7 @@ services:
       retries: 5
   orders:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-orders:local
-    build: {context: ./services, dockerfile: Dockerfile, network: host}
+    build: {context: ./services, dockerfile: Dockerfile}
     command: ["python","orders/app.py"]
     environment:
       DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
@@ -84,7 +84,7 @@ services:
       retries: 5
   payments:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-payments:local
-    build: {context: ./services, dockerfile: Dockerfile, network: host}
+    build: {context: ./services, dockerfile: Dockerfile}
     command: ["python","payments/app.py"]
     environment: {JWT_SECRET: "${JWT_SECRET:-local-demo-secret-change-me}"}
     networks: [platform]
@@ -95,7 +95,7 @@ services:
       retries: 5
   notifications:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-notifications:local
-    build: {context: ./services, dockerfile: Dockerfile, network: host}
+    build: {context: ./services, dockerfile: Dockerfile}
     command: ["python","notifications/worker.py"]
     environment:
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/%2F"
@@ -110,21 +110,24 @@ services:
   gateway:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-gateway:local
     build: {context: ., dockerfile: api-gateway/Dockerfile}
-    ports: ["${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:8080:80"]
+    ports: ["${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:8080:8080"]
     depends_on: [auth,products,orders,payments,ops]
     networks: [platform]
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/"]
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8080/"]
       interval: 10s
       timeout: 3s
       retries: 5
   ops:
+    image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-ops:local
     build:
       context: .
       dockerfile: ops/Dockerfile
     environment:
       OPS_API_TOKEN: "${OPS_API_TOKEN:?Set OPS_API_TOKEN in .env}"
       OPS_COMPOSE_PROJECT: "${COMPOSE_PROJECT_NAME:-project12-advanced}"
+      GITHUB_REPOSITORY: "${GITHUB_REPOSITORY:-}"
+      GITHUB_ACTIONS_TOKEN: "${GITHUB_ACTIONS_TOKEN:-}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - .:/workspace:ro

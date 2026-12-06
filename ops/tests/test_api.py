@@ -3,7 +3,6 @@ import os
 import subprocess
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import docker
@@ -95,6 +94,56 @@ class OperationsApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["runtime"], "docker")
         self.assertEqual(response.get_json()["services"], [])
+
+    def test_pipeline_status_reports_unconfigured_integration_without_fake_runs(self):
+        with patch.dict(
+            os.environ,
+            {"GITHUB_REPOSITORY": "", "GITHUB_ACTIONS_TOKEN": ""},
+        ):
+            response = self.client.get("/api/ops/pipeline", headers=self.headers)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.get_json()["configured"])
+        self.assertEqual(response.get_json()["runs"], [])
+
+    def test_pipeline_status_returns_real_github_run_metadata(self):
+        body = {
+            "workflow_runs": [
+                {
+                    "id": 123,
+                    "name": "CI/CD",
+                    "display_title": "Fix image tags",
+                    "head_branch": "main",
+                    "head_sha": "a" * 40,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "created_at": "2026-12-06T10:00:00Z",
+                }
+            ]
+        }
+        response_context = Mock()
+        response_context.__enter__ = Mock(return_value=response_context)
+        response_context.__exit__ = Mock(return_value=False)
+        response_context.read.return_value = json.dumps(body).encode()
+        with patch.dict(
+            os.environ,
+            {
+                "GITHUB_REPOSITORY": "Shreyansh200404/devp-pbl",
+                "GITHUB_ACTIONS_TOKEN": "read-only-test-token",
+            },
+        ), patch("ops.app.urlopen", return_value=response_context) as github_request:
+            ops_module.pipeline_cache.update({"expires_at": 0.0, "payload": None})
+            response = self.client.get("/api/ops/pipeline", headers=self.headers)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["configured"])
+        self.assertEqual(response.get_json()["runs"][0]["conclusion"], "success")
+        self.assertEqual(
+            response.get_json()["runs"][0]["url"],
+            "https://github.com/Shreyansh200404/devp-pbl/actions/runs/123",
+        )
+        request = github_request.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer read-only-test-token")
 
     def test_docker_client_uses_mounted_socket_and_negotiates_api_version(self):
         with patch.dict(
@@ -338,6 +387,7 @@ class OperationsApiTests(unittest.TestCase):
                     "id": "auth-deployment",
                     "name": "auth",
                     "service": "auth",
+                    "image": "",
                     "status": "stopped",
                     "health": "stopped",
                     "cpu_percent": None,

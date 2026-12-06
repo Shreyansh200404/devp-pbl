@@ -19,13 +19,13 @@ else:
 app = Flask(__name__)
 instrument_flask(app, "products")
 SECRET = os.getenv("JWT_SECRET", "local-demo-secret-change-me")
-cache = redis.Redis(host="redis", decode_responses=True)
+cache = redis.Redis(host=os.getenv("REDIS_HOST", "redis"), decode_responses=True)
 
 
 def db():
     return mysql.connector.connect(
-        host="mysql",
-        user="root",
+        host=os.getenv("DB_HOST", "mysql"),
+        user=os.getenv("DB_USER", "root"),
         password=os.getenv("DB_PASSWORD", "rootpass"),
         database="products_db",
     )

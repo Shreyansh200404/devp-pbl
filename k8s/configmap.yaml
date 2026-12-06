@@ -6,4 +6,5 @@ metadata:
 data:
   DB_HOST: mysql
   DB_USER: root
+  REDIS_HOST: redis
   RABBITMQ_HOST: rabbitmq

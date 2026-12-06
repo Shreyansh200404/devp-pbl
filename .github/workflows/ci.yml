@@ -1,4 +1,4 @@
-name: Test, build, and deploy
+name: CI/CD
 
 on:
   push:
@@ -8,10 +8,10 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  test:
+  validate:
+    name: Validate and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,14 +22,32 @@ jobs:
           cache-dependency-path: |
             services/requirements.txt
             ops/requirements.txt
-      - name: Install application and operations dependencies
-        run: python -m pip install -r services/requirements.txt -r ops/requirements.txt
-      - name: Compile Python services
-        run: python -m compileall -q services ops
-      - name: Test operations API
+      - name: Install application and validation dependencies
         run: |
-          python -m unittest discover -s ops/tests -v
-          python -m unittest discover -s services/tests -v
+          python -m pip install --upgrade pip
+          python -m pip install -r services/requirements.txt -r ops/requirements.txt ruff pip-audit PyYAML
+      - name: Lint Python
+        run: ruff check --select E4,E7,E9,F,I services ops
+      - name: Audit Python dependencies
+        run: pip-audit -r services/requirements.txt -r ops/requirements.txt
+      - name: Compile Python
+        run: python -m compileall -q services ops
+      - name: Run operations unit tests
+        run: python -m unittest discover -s ops/tests -v
+      - name: Run service API tests
+        run: python -m unittest discover -s services/tests -v
+      - name: Lint Dockerfiles
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: services/Dockerfile
+      - name: Lint gateway Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: api-gateway/Dockerfile
+      - name: Lint operations Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: ops/Dockerfile
       - name: Validate Compose configuration
         env:
           DB_PASSWORD: ci-database-password
@@ -39,8 +57,16 @@ jobs:
           RABBITMQ_PASSWORD: ci-rabbitmq-password
           OPS_API_TOKEN: ci-operations-token-at-least-32-characters
           GRAFANA_ADMIN_PASSWORD: ci-grafana-password
-        run: docker compose config --quiet
-      - name: Validate observability Compose configuration
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet
+      - name: Validate Kubernetes Kustomize output
+        uses: azure/setup-kubectl@v4
+      - name: Render and parse Kubernetes manifests
+        run: |
+          kubectl kustomize k8s/ > /tmp/platform-k8s.yaml
+          python -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/platform-k8s.yaml'))); assert docs and all(isinstance(doc, dict) for doc in docs)"
+      - name: Start stack for API integration checks
         env:
           DB_PASSWORD: ci-database-password
           MYSQL_ROOT_PASSWORD: ci-database-password
@@ -48,112 +74,135 @@ jobs:
           RABBITMQ_USER: ci
           RABBITMQ_PASSWORD: ci-rabbitmq-password
           OPS_API_TOKEN: ci-operations-token-at-least-32-characters
-          GRAFANA_ADMIN_PASSWORD: ci-grafana-password
-        run: docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet
+        run: docker compose up --build --detach --wait
+      - name: Check gateway and service health endpoints
+        run: |
+          for endpoint in / /api/auth/health /api/products/health /api/orders/health /api/payments/health; do
+            curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 2 \
+              "http://127.0.0.1:8080$endpoint" >/dev/null
+          done
+          docker compose exec -T ops python3 -c \
+            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=5)"
+          docker compose exec -T notifications python -c \
+            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5005/health', timeout=5)"
+      - name: Stop integration stack
+        if: always()
+        run: docker compose down
 
-  build:
-    needs: test
+  build-and-scan:
+    name: Build and scan ${{ matrix.image }}
+    needs: validate
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: service
+            context: ./services
+            dockerfile: ./services/Dockerfile
+          - image: gateway
+            context: .
+            dockerfile: ./api-gateway/Dockerfile
+          - image: ops
+            context: .
+            dockerfile: ./ops/Dockerfile
     steps:
       - uses: actions/checkout@v4
+      - name: Normalize GHCR image prefix
+        id: image
+        shell: bash
+        run: |
+          prefix="$(printf 'ghcr.io/%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "ref=$prefix/${{ matrix.image }}:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
-      - name: Log in to GitHub Container Registry
+      - name: Build image for scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: ${{ steps.image.outputs.ref }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - uses: aquasecurity/setup-trivy@v0.2.3
+      - name: Scan image for high and critical vulnerabilities
+        run: trivy image --ignore-unfixed --severity HIGH,CRITICAL "${{ steps.image.outputs.ref }}"
+      - name: Block images with critical vulnerabilities
+        run: trivy image --ignore-unfixed --exit-code 1 --severity CRITICAL "${{ steps.image.outputs.ref }}"
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push service image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./services
-          file: ./services/Dockerfile
-          push: true
-          tags: ghcr.io/${{ github.repository }}/service:${{ github.sha }}
-      - name: Build and push gateway image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./api-gateway/Dockerfile
-          push: true
-          tags: ghcr.io/${{ github.repository }}/gateway:${{ github.sha }}
-      - name: Build and push operations image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./ops/Dockerfile
-          push: true
-          tags: ghcr.io/${{ github.repository }}/ops:${{ github.sha }}
+      - name: Push commit-SHA image tag
+        if: github.event_name != 'pull_request'
+        run: docker push "${{ steps.image.outputs.ref }}"
+      - name: Tag and push latest from main
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_PREFIX: ${{ steps.image.outputs.prefix }}
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          docker tag "$IMAGE_PREFIX/$IMAGE_NAME:$GITHUB_SHA" "$IMAGE_PREFIX/$IMAGE_NAME:latest"
+          docker push "$IMAGE_PREFIX/$IMAGE_NAME:latest"
 
-  deploy:
-    needs: build
+  deploy-staging:
+    name: Deploy to staging
+    needs: build-and-scan
+    if: >-
+      needs.build-and-scan.result == 'success' &&
+      vars.ENABLE_STAGING_DEPLOY == 'true' &&
+      (github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.ENABLE_K8S_DEPLOY == 'true'
+    environment: staging
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Configure kubectl
-        env:
-          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
-        run: |
-          test -n "$KUBECONFIG_B64" || { echo "KUBECONFIG_B64 is required"; exit 1; }
-          mkdir -p "$HOME/.kube"
-          printf '%s' "$KUBECONFIG_B64" | base64 --decode > "$HOME/.kube/config"
-          chmod 600 "$HOME/.kube/config"
-      - uses: azure/setup-kubectl@v4
-      - name: Create namespace and application secrets
-        env:
-          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
-          DB_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          RABBITMQ_USER: ${{ vars.RABBITMQ_USER }}
-          RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
-          OPS_API_TOKEN: ${{ secrets.OPS_API_TOKEN }}
-          GHCR_USERNAME: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-        run: |
-          test -n "$MYSQL_ROOT_PASSWORD" || { echo "MYSQL_ROOT_PASSWORD is required"; exit 1; }
-          test -n "$JWT_SECRET" || { echo "JWT_SECRET is required"; exit 1; }
-          test -n "$RABBITMQ_USER" || { echo "RABBITMQ_USER repository variable is required"; exit 1; }
-          test -n "$RABBITMQ_PASSWORD" || { echo "RABBITMQ_PASSWORD is required"; exit 1; }
-          test -n "$OPS_API_TOKEN" || { echo "OPS_API_TOKEN is required"; exit 1; }
-          test -n "$GHCR_TOKEN" || { echo "GHCR_PULL_TOKEN is required"; exit 1; }
-          kubectl apply -f k8s/namespace.yaml
-          kubectl create secret generic automated-platform-secrets \
-            --namespace automated-platform \
-            --from-literal=MYSQL_ROOT_PASSWORD="$MYSQL_ROOT_PASSWORD" \
-            --from-literal=DB_PASSWORD="$DB_PASSWORD" \
-            --from-literal=JWT_SECRET="$JWT_SECRET" \
-            --from-literal=RABBITMQ_USER="$RABBITMQ_USER" \
-            --from-literal=RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
-            --from-literal=OPS_API_TOKEN="$OPS_API_TOKEN" \
-            --dry-run=client -o yaml | kubectl apply -f -
-          kubectl create secret docker-registry ghcr-auth \
-            --namespace automated-platform \
-            --docker-server=ghcr.io \
-            --docker-username="$GHCR_USERNAME" \
-            --docker-password="$GHCR_TOKEN" \
-            --dry-run=client -o yaml | kubectl apply -f -
-          kubectl patch serviceaccount default -n automated-platform \
-            -p '{"imagePullSecrets":[{"name":"ghcr-auth"}]}'
-      - name: Apply Kubernetes resources
-        run: kubectl apply -k k8s/
-      - name: Configure registry access for the operations deployment
-        run: |
-          kubectl patch deployment ops -n automated-platform \
-            -p '{"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"ghcr-auth"}]}}}}'
-      - name: Deploy the workflow images
-        env:
-          IMAGE_TAG: ${{ github.sha }}
-        run: |
-          IMAGE_PREFIX="$(printf 'ghcr.io/%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
-          kubectl set image deployment/auth auth="$IMAGE_PREFIX/service:$IMAGE_TAG" -n automated-platform
-          kubectl set image deployment/products products="$IMAGE_PREFIX/service:$IMAGE_TAG" -n automated-platform
-          kubectl set image deployment/orders orders="$IMAGE_PREFIX/service:$IMAGE_TAG" -n automated-platform
-          kubectl set image deployment/payments payments="$IMAGE_PREFIX/service:$IMAGE_TAG" -n automated-platform
-          kubectl set image deployment/notifications notifications="$IMAGE_PREFIX/service:$IMAGE_TAG" -n automated-platform
-          kubectl set image deployment/gateway gateway="$IMAGE_PREFIX/gateway:$IMAGE_TAG" -n automated-platform
-          kubectl set image deployment/ops ops="$IMAGE_PREFIX/ops:$IMAGE_TAG" -n automated-platform
-          for deployment in mysql redis rabbitmq auth products orders payments notifications gateway ops; do
-            kubectl rollout status "deployment/$deployment" -n automated-platform --timeout=300s
-          done
+      - name: Deploy and verify
+        uses: ./.github/actions/deploy-k8s
+        with:
+          kubeconfig-b64: ${{ secrets.KUBECONFIG_B64 }}
+          mysql-root-password: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          jwt-secret: ${{ secrets.JWT_SECRET }}
+          rabbitmq-user: ${{ vars.RABBITMQ_USER }}
+          rabbitmq-password: ${{ secrets.RABBITMQ_PASSWORD }}
+          ops-api-token: ${{ secrets.OPS_API_TOKEN }}
+          ghcr-pull-token: ${{ secrets.GHCR_PULL_TOKEN }}
+          image-prefix: ghcr.io/${{ github.repository }}
+          image-tag: ${{ github.sha }}
+
+  deploy-production:
+    name: Deploy to production
+    needs: [build-and-scan, deploy-staging]
+    if: >-
+      always() &&
+      needs.build-and-scan.result == 'success' &&
+      (needs.deploy-staging.result == 'success' || needs.deploy-staging.result == 'skipped') &&
+      vars.ENABLE_PRODUCTION_DEPLOY == 'true' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy and verify
+        uses: ./.github/actions/deploy-k8s
+        with:
+          kubeconfig-b64: ${{ secrets.KUBECONFIG_B64 }}
+          mysql-root-password: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          jwt-secret: ${{ secrets.JWT_SECRET }}
+          rabbitmq-user: ${{ vars.RABBITMQ_USER }}
+          rabbitmq-password: ${{ secrets.RABBITMQ_PASSWORD }}
+          ops-api-token: ${{ secrets.OPS_API_TOKEN }}
+          ghcr-pull-token: ${{ secrets.GHCR_PULL_TOKEN }}
+          image-prefix: ghcr.io/${{ github.repository }}
+          image-tag: ${{ github.sha }}
