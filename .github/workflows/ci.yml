@@ -14,8 +14,8 @@ jobs:
     name: Validate and test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -37,15 +37,15 @@ jobs:
       - name: Run service API tests
         run: python -m unittest discover -s services/tests -v
       - name: Lint Dockerfiles
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: services/Dockerfile
       - name: Lint gateway Dockerfile
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: api-gateway/Dockerfile
       - name: Lint operations Dockerfile
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: ops/Dockerfile
       - name: Validate Compose configuration
@@ -61,7 +61,7 @@ jobs:
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet
       - name: Validate Kubernetes Kustomize output
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@v5.2.0
       - name: Render and parse Kubernetes manifests
         run: |
           kubectl kustomize k8s/ > /tmp/platform-k8s.yaml
@@ -114,7 +114,7 @@ jobs:
             context: .
             dockerfile: ./ops/Dockerfile
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Normalize GHCR image prefix
         id: image
         shell: bash
@@ -122,9 +122,9 @@ jobs:
           prefix="$(printf 'ghcr.io/%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
           echo "ref=$prefix/${{ matrix.image }}:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4.4.1
       - name: Build image for scanning
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
@@ -133,14 +133,41 @@ jobs:
           tags: ${{ steps.image.outputs.ref }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
-      - uses: aquasecurity/setup-trivy@v0.2.3
       - name: Scan image for high and critical vulnerabilities
-        run: trivy image --ignore-unfixed --severity HIGH,CRITICAL "${{ steps.image.outputs.ref }}"
-      - name: Block images with critical vulnerabilities
-        run: trivy image --ignore-unfixed --exit-code 1 --severity CRITICAL "${{ steps.image.outputs.ref }}"
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2
+        with:
+          image-ref: ${{ steps.image.outputs.ref }}
+          format: table
+          output: trivy-${{ matrix.image }}-report.txt
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: "false"
+          trivyignores: .trivyignore
+      - name: Display Trivy report
+        if: always()
+        shell: bash
+        run: |
+          report="trivy-${{ matrix.image }}-report.txt"
+          if [[ -f "$report" ]]; then
+            cat "$report"
+          else
+            echo "No Trivy report was generated."
+          fi
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: trivy-${{ matrix.image }}-report
+          path: trivy-${{ matrix.image }}-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -169,7 +196,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Deploy and verify
         uses: ./.github/actions/deploy-k8s
         with:
@@ -197,7 +224,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Deploy and verify
         uses: ./.github/actions/deploy-k8s
         with:

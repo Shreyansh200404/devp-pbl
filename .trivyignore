@@ -1,0 +1,2 @@
+# No vulnerability exceptions are approved by default.
+# Add only justified CVE IDs, with a preceding reason and an exp:YYYY-MM-DD date.

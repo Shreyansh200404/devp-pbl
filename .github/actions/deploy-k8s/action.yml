@@ -31,7 +31,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: azure/setup-kubectl@v4
+    - uses: azure/setup-kubectl@v5.2.0
     - name: Configure cluster credentials
       shell: bash
       env:
