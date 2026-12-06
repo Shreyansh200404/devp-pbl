@@ -1,3 +1,4 @@
+```groovy
 pipeline {
     agent any
 
@@ -13,12 +14,26 @@ pipeline {
         stage('Git Checkout') {
             steps {
                 checkout scm
+                sh 'git branch --show-current'
+            }
+        }
+
+        stage('Validate Environment') {
+            steps {
+                sh '''
+                    set -eu
+                    docker --version
+                    kubectl version --client
+                    kubectl get nodes
+                    kubectl get namespace "$K8S_NAMESPACE"
+                '''
             }
         }
 
         stage('Python Validation') {
             steps {
                 sh '''
+                    set -eu
                     python3 -m compileall -q services ops
                     echo "Python validation successful"
                 '''
@@ -28,22 +43,24 @@ pipeline {
         stage('Build Docker Images') {
             steps {
                 sh '''
+                    set -eu
+
                     docker build \
-                      -t $DOCKERHUB_USER/project12-service:$IMAGE_TAG \
+                      -t "$DOCKERHUB_USER/project12-service:$IMAGE_TAG" \
                       -f services/Dockerfile ./services
 
                     docker build \
-                      -t $DOCKERHUB_USER/project12-gateway:$IMAGE_TAG \
+                      -t "$DOCKERHUB_USER/project12-gateway:$IMAGE_TAG" \
                       -f api-gateway/Dockerfile .
 
                     docker build \
-                      -t $DOCKERHUB_USER/project12-ops:$IMAGE_TAG \
+                      -t "$DOCKERHUB_USER/project12-ops:$IMAGE_TAG" \
                       -f ops/Dockerfile .
                 '''
             }
         }
 
-        stage('Docker Hub Login and Push') {
+        stage('Push Images to Docker Hub') {
             steps {
                 withCredentials([
                     usernamePassword(
@@ -53,13 +70,16 @@ pipeline {
                     )
                 ]) {
                     sh '''
+                        set -eu
                         set +x
-                        echo "$DOCKER_PASSWORD" | docker login \
-                          -u "$DOCKER_USER" --password-stdin
 
-                        docker push $DOCKERHUB_USER/project12-service:$IMAGE_TAG
-                        docker push $DOCKERHUB_USER/project12-gateway:$IMAGE_TAG
-                        docker push $DOCKERHUB_USER/project12-ops:$IMAGE_TAG
+                        echo "$DOCKER_PASSWORD" | docker login \
+                          --username "$DOCKER_USER" \
+                          --password-stdin
+
+                        docker push "$DOCKERHUB_USER/project12-service:$IMAGE_TAG"
+                        docker push "$DOCKERHUB_USER/project12-gateway:$IMAGE_TAG"
+                        docker push "$DOCKERHUB_USER/project12-ops:$IMAGE_TAG"
 
                         docker logout
                     '''
@@ -70,33 +90,46 @@ pipeline {
         stage('Deploy to Kubernetes') {
             steps {
                 sh '''
-                    kubectl set image deployment/auth \
-                      auth=$DOCKERHUB_USER/project12-service:$IMAGE_TAG \
-                      -n $K8S_NAMESPACE
+                    set -eu
 
-                    kubectl set image deployment/products \
-                      products=$DOCKERHUB_USER/project12-service:$IMAGE_TAG \
-                      -n $K8S_NAMESPACE
+                    deploy_service() {
+                        DEPLOYMENT="$1"
+                        CONTAINER="$2"
+                        IMAGE="$3"
 
-                    kubectl set image deployment/orders \
-                      orders=$DOCKERHUB_USER/project12-service:$IMAGE_TAG \
-                      -n $K8S_NAMESPACE
+                        echo "Deploying $DEPLOYMENT..."
 
-                    kubectl set image deployment/payments \
-                      payments=$DOCKERHUB_USER/project12-service:$IMAGE_TAG \
-                      -n $K8S_NAMESPACE
+                        kubectl set image \
+                          deployment/"$DEPLOYMENT" \
+                          "$CONTAINER=$IMAGE" \
+                          -n "$K8S_NAMESPACE"
 
-                    kubectl set image deployment/notifications \
-                      notifications=$DOCKERHUB_USER/project12-service:$IMAGE_TAG \
-                      -n $K8S_NAMESPACE
+                        kubectl rollout status \
+                          deployment/"$DEPLOYMENT" \
+                          -n "$K8S_NAMESPACE" \
+                          --timeout=300s
+                    }
 
-                    kubectl set image deployment/gateway \
-                      gateway=$DOCKERHUB_USER/project12-gateway:$IMAGE_TAG \
-                      -n $K8S_NAMESPACE
+                    deploy_service auth auth \
+                      "$DOCKERHUB_USER/project12-service:$IMAGE_TAG"
 
-                    kubectl set image deployment/ops \
-                      ops=$DOCKERHUB_USER/project12-ops:$IMAGE_TAG \
-                      -n $K8S_NAMESPACE
+                    deploy_service products products \
+                      "$DOCKERHUB_USER/project12-service:$IMAGE_TAG"
+
+                    deploy_service orders orders \
+                      "$DOCKERHUB_USER/project12-service:$IMAGE_TAG"
+
+                    deploy_service payments payments \
+                      "$DOCKERHUB_USER/project12-service:$IMAGE_TAG"
+
+                    deploy_service notifications notifications \
+                      "$DOCKERHUB_USER/project12-service:$IMAGE_TAG"
+
+                    deploy_service ops ops \
+                      "$DOCKERHUB_USER/project12-ops:$IMAGE_TAG"
+
+                    deploy_service gateway gateway \
+                      "$DOCKERHUB_USER/project12-gateway:$IMAGE_TAG"
                 '''
             }
         }
@@ -104,15 +137,19 @@ pipeline {
         stage('Verify Deployment') {
             steps {
                 sh '''
-                    kubectl rollout status deployment/auth -n $K8S_NAMESPACE --timeout=180s
-                    kubectl rollout status deployment/products -n $K8S_NAMESPACE --timeout=180s
-                    kubectl rollout status deployment/orders -n $K8S_NAMESPACE --timeout=180s
-                    kubectl rollout status deployment/payments -n $K8S_NAMESPACE --timeout=180s
-                    kubectl rollout status deployment/notifications -n $K8S_NAMESPACE --timeout=180s
-                    kubectl rollout status deployment/gateway -n $K8S_NAMESPACE --timeout=180s
-                    kubectl rollout status deployment/ops -n $K8S_NAMESPACE --timeout=180s
+                    set -eu
 
-                    kubectl get pods -n $K8S_NAMESPACE
+                    echo "Checking Kubernetes deployments..."
+
+                    kubectl get deployments -n "$K8S_NAMESPACE"
+
+                    echo "Checking Kubernetes pods..."
+
+                    kubectl get pods -n "$K8S_NAMESPACE"
+
+                    echo "Checking services..."
+
+                    kubectl get services -n "$K8S_NAMESPACE"
                 '''
             }
         }
@@ -120,11 +157,16 @@ pipeline {
 
     post {
         success {
-            echo 'CI/CD pipeline completed successfully!'
+            echo 'SUCCESS: Docker images built, pushed and deployed to Kubernetes.'
         }
 
         failure {
-            echo 'Pipeline failed. Check Jenkins Console Output.'
+            echo 'FAILED: Check Jenkins Console Output and Kubernetes pod events.'
+        }
+
+        always {
+            echo 'CI/CD pipeline execution completed.'
         }
     }
 }
+```
