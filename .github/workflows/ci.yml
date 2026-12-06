@@ -55,7 +55,7 @@ jobs:
           JWT_SECRET: ci-jwt-secret-at-least-32-characters
           RABBITMQ_USER: ci
           RABBITMQ_PASSWORD: ci-rabbitmq-password
-          OPS_API_TOKEN: ci-operations-token-at-least-32-characters
+          OPS_API_TOKEN: ${{ secrets.OPS_API_TOKEN || 'ci-operations-token-at-least-32-characters' }}
           GRAFANA_ADMIN_PASSWORD: ci-grafana-password
         run: |
           docker compose config --quiet
@@ -73,9 +73,11 @@ jobs:
           JWT_SECRET: ci-jwt-secret-at-least-32-characters
           RABBITMQ_USER: ci
           RABBITMQ_PASSWORD: ci-rabbitmq-password
-          OPS_API_TOKEN: ci-operations-token-at-least-32-characters
+          OPS_API_TOKEN: ${{ secrets.OPS_API_TOKEN || 'ci-operations-token-at-least-32-characters' }}
         run: docker compose up --build --detach --wait
       - name: Check gateway and service health endpoints
+        env:
+          OPS_API_TOKEN: ${{ secrets.OPS_API_TOKEN || 'ci-operations-token-at-least-32-characters' }}
         run: |
           for endpoint in / /api/auth/health /api/products/health /api/orders/health /api/payments/health; do
             curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 2 \
@@ -87,6 +89,8 @@ jobs:
             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5005/health', timeout=5)"
       - name: Stop integration stack
         if: always()
+        env:
+          OPS_API_TOKEN: ${{ secrets.OPS_API_TOKEN || 'ci-operations-token-at-least-32-characters' }}
         run: docker compose down
 
   build-and-scan:
