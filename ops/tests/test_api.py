@@ -3,9 +3,11 @@ import os
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import docker
+from kubernetes.client.rest import ApiException
 
 os.environ["OPS_API_TOKEN"] = "test-token-with-at-least-32-characters"
 
@@ -41,6 +43,49 @@ class OperationsApiTests(unittest.TestCase):
             "/api/ops/overview", headers={"Authorization": "Bearer invalid"}
         )
         self.assertEqual(response.status_code, 401)
+
+    def test_alertmanager_webhook_records_and_updates_alert_status(self):
+        alert = {
+            "fingerprint": "cpu-alert-1",
+            "status": "firing",
+            "labels": {
+                "alertname": "HighHostCpu",
+                "service": "host",
+                "severity": "warning",
+            },
+            "annotations": {"summary": "Host CPU is high"},
+            "startsAt": "2026-12-06T10:00:00Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+        }
+        response = self.client.post("/internal/alerts", json={"alerts": [alert]})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.get_json(), {"accepted": 1})
+        self.assertEqual(ops_module.recent_alerts()[0]["status"], "firing")
+
+        alert["status"] = "resolved"
+        response = self.client.post("/internal/alerts", json={"alerts": [alert]})
+        self.assertEqual(response.status_code, 202)
+        alerts = ops_module.recent_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["status"], "resolved")
+        self.assertEqual(alerts[0]["summary"], "Host CPU is high")
+
+        with patch("ops.app.docker_client") as docker_client:
+            docker_client.return_value.containers.list.return_value = []
+            response = self.client.get("/api/ops/overview", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["alerts"][0]["status"], "resolved")
+
+    def test_alertmanager_webhook_rejects_malformed_and_oversized_batches(self):
+        for payload in (None, {"alerts": "invalid"}, {"alerts": [{}]}):
+            with self.subTest(payload=payload):
+                response = self.client.post("/internal/alerts", json=payload)
+                self.assertEqual(response.status_code, 400)
+
+        response = self.client.post(
+            "/internal/alerts", json={"alerts": [{}] * 101}
+        )
+        self.assertEqual(response.status_code, 400)
 
     @patch("ops.app.recent_history", return_value=[])
     @patch("ops.app.docker_client")
@@ -178,6 +223,131 @@ class OperationsApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
 
+    def test_scale_action_validates_replica_count(self):
+        for replicas in (0, 9, 1.5, "2", True):
+            with self.subTest(replicas=replicas):
+                response = self.client.post(
+                    "/api/ops/actions",
+                    headers=self.headers,
+                    json={"action": "scale", "service": "auth", "replicas": replicas},
+                )
+                self.assertEqual(response.status_code, 400)
+
+    def test_scale_action_is_queued_with_requested_replica_count(self):
+        with patch("ops.app.threading.Thread") as thread:
+            response = self.client.post(
+                "/api/ops/actions",
+                headers=self.headers,
+                json={"action": "scale", "service": "auth", "replicas": 3},
+            )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(thread.call_args.kwargs["args"][4], 3)
+
+    def test_autoscale_action_is_restricted_to_kubernetes_hpa_services(self):
+        for service in ("gateway", "payments", "notifications", "auth"):
+            with self.subTest(service=service), patch("ops.app.RUNTIME", "docker"):
+                response = self.client.post(
+                    "/api/ops/actions",
+                    headers=self.headers,
+                    json={"action": "autoscale", "service": service},
+                )
+                self.assertEqual(response.status_code, 400)
+
+    def test_kubernetes_scale_pins_hpa_and_waits_for_requested_replicas(self):
+        apps = Mock()
+        deployment = Mock()
+        deployment.spec.replicas = 2
+        apps.read_namespaced_deployment.return_value = deployment
+        autoscaling = Mock()
+        with patch(
+            "ops.app.kube_clients",
+            return_value=(Mock(), apps, autoscaling, Mock()),
+        ), patch("ops.app.wait_for_kube_rollout") as wait:
+            message = ops_module.kube_action("auth", "scale", None, 4)
+
+        self.assertEqual(message, "Scaled auth to 4 replica(s)")
+        autoscaling.patch_namespaced_horizontal_pod_autoscaler.assert_called_once_with(
+            "auth",
+            ops_module.KUBE_NAMESPACE,
+            {"spec": {"minReplicas": 4, "maxReplicas": 4}},
+        )
+        apps.patch_namespaced_deployment.assert_called_once_with(
+            "auth", ops_module.KUBE_NAMESPACE, {"spec": {"replicas": 4}}
+        )
+        wait.assert_called_once_with(apps, "auth", 4)
+
+    def test_kubernetes_autoscale_restores_default_hpa_bounds(self):
+        apps = Mock()
+        autoscaling = Mock()
+        with patch(
+            "ops.app.kube_clients",
+            return_value=(Mock(), apps, autoscaling, Mock()),
+        ):
+            message = ops_module.kube_action("orders", "autoscale", None)
+
+        self.assertIn("2-8 replicas", message)
+        autoscaling.patch_namespaced_horizontal_pod_autoscaler.assert_called_once_with(
+            "orders",
+            ops_module.KUBE_NAMESPACE,
+            {"spec": {"minReplicas": 2, "maxReplicas": 8}},
+        )
+
+    def test_kubernetes_scale_recreates_hpa_after_service_was_stopped(self):
+        apps = Mock()
+        deployment = Mock()
+        deployment.spec.replicas = 0
+        apps.read_namespaced_deployment.return_value = deployment
+        autoscaling = Mock()
+        autoscaling.read_namespaced_horizontal_pod_autoscaler.side_effect = ApiException(
+            status=404
+        )
+        with patch(
+            "ops.app.kube_clients",
+            return_value=(Mock(), apps, autoscaling, Mock()),
+        ), patch("ops.app.wait_for_kube_rollout"):
+            ops_module.kube_action("auth", "scale", None, 3)
+
+        autoscaling.create_namespaced_horizontal_pod_autoscaler.assert_called_once()
+        namespace, body = autoscaling.create_namespaced_horizontal_pod_autoscaler.call_args.args
+        self.assertEqual(namespace, ops_module.KUBE_NAMESPACE)
+        self.assertEqual(body["spec"]["minReplicas"], 3)
+        self.assertEqual(body["spec"]["maxReplicas"], 3)
+
+    def test_kubernetes_snapshot_keeps_stopped_deployment_manageable(self):
+        core = Mock()
+        core.list_namespaced_pod.return_value.items = []
+        apps = Mock()
+        deployment = Mock()
+        deployment.metadata.name = "auth"
+        deployment.metadata.labels = {"app": "auth"}
+        deployment.spec.replicas = 0
+        apps.list_namespaced_deployment.return_value.items = [deployment]
+        metrics = Mock()
+        metrics.list_namespaced_custom_object.side_effect = ApiException(status=404)
+        with patch(
+            "ops.app.kube_clients",
+            return_value=(core, apps, Mock(), metrics),
+        ):
+            services = ops_module.kube_snapshot()
+
+        self.assertEqual(
+            [service for service in services if service["service"] == "auth"],
+            [
+                {
+                    "id": "auth-deployment",
+                    "name": "auth",
+                    "service": "auth",
+                    "status": "stopped",
+                    "health": "stopped",
+                    "cpu_percent": None,
+                    "memory_used_mb": None,
+                    "memory_limit_mb": None,
+                    "memory_percent": None,
+                }
+            ],
+        )
+
     def test_action_is_queued_and_recorded_in_history(self):
         for action in ("restart", "stop"):
             with self.subTest(action=action), patch(
@@ -235,7 +405,7 @@ class OperationsApiTests(unittest.TestCase):
         client = Mock()
         client.images.get.return_value.tag.return_value = True
 
-        for action in ("restart", "stop", "deploy", "rollback"):
+        for action in ("restart", "stop", "deploy", "rollback", "scale"):
             with self.subTest(action=action):
                 client = Mock()
                 client.images.get.return_value.tag.return_value = True
@@ -271,6 +441,7 @@ class OperationsApiTests(unittest.TestCase):
                         )
                         if action == "rollback"
                         else None,
+                        3 if action == "scale" else None,
                     )
 
                 operation = next(
@@ -284,6 +455,11 @@ class OperationsApiTests(unittest.TestCase):
                     container.reload.assert_called_once_with()
                     container.stop.assert_called_once_with(timeout=10)
                     client.images.get.assert_not_called()
+                elif action == "scale":
+                    self.assertEqual(
+                        compose_run.call_args.args[0],
+                        ["docker", "compose", "up", "--scale", "auth=3", "-d", "auth"],
+                    )
                 else:
                     compose_run.assert_called_once()
                     if action == "rollback":

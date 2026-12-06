@@ -105,11 +105,10 @@
     const mark = element("span", "brand-mark", "M");
     brand.prepend(mark);
     const nav = element("nav", "main-nav");
-    [
-      ["Shop", "/products.html"],
-      ["My orders", "/orders.html"],
-      ["Dashboard", "/dashboard.html"],
-    ].forEach(([label, href]) => {
+    const navigation = [["Shop", "/products.html"]];
+    if (current) navigation.push(["Wishlist", "/wishlist.html"]);
+    navigation.push(["My orders", "/orders.html"], ["Dashboard", "/dashboard.html"]);
+    navigation.forEach(([label, href]) => {
       const link = element("a", "", label);
       link.href = href;
       nav.append(link);
@@ -187,6 +186,25 @@
     return data;
   }
 
+  async function wishlist() {
+    const data = await api("/api/products/wishlist");
+    if (!Array.isArray(data)) throw new Error("Product service returned an unexpected wishlist.");
+    return data;
+  }
+
+  function addToWishlist(productId) {
+    return api("/api/products/wishlist", {
+      method: "POST",
+      body: JSON.stringify({ product_id: Number(productId) }),
+    });
+  }
+
+  function removeFromWishlist(productId) {
+    return api(`/api/products/wishlist/${encodeURIComponent(productId)}`, {
+      method: "DELETE",
+    });
+  }
+
   function cart() {
     try {
       const value = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
@@ -262,7 +280,36 @@
         showNotice(document.querySelector("#products-notice, #home-notice, #detail-notice"), error.message, "error");
       }
     });
-    actions.append(detail, add);
+    const save = element("button", "button button-quiet button-small", "Save");
+    save.type = "button";
+    save.setAttribute("aria-label", `Save ${product.name || "product"} to wishlist`);
+    save.addEventListener("click", async () => {
+      if (!session()) {
+        const next = `${location.pathname}${location.search}`;
+        location.assign(`/login.html?next=${encodeURIComponent(next)}`);
+        return;
+      }
+      save.disabled = true;
+      try {
+        await addToWishlist(product.id);
+        save.textContent = "Saved";
+        save.setAttribute("aria-label", `${product.name || "Product"} saved to wishlist`);
+        showNotice(
+          document.querySelector("#products-notice, #home-notice, #detail-notice"),
+          `${product.name} saved to your wishlist.`,
+          "success"
+        );
+      } catch (error) {
+        showNotice(
+          document.querySelector("#products-notice, #home-notice, #detail-notice"),
+          error.message,
+          "error"
+        );
+      } finally {
+        save.disabled = false;
+      }
+    });
+    actions.append(detail, save, add);
     info.append(category, name, description, meta, actions);
     card.append(art, info);
     return card;
@@ -298,6 +345,7 @@
     money,
     orderItems,
     orders,
+    addToWishlist,
     productCard,
     products,
     renderShell,
@@ -306,6 +354,8 @@
     saveCart,
     session,
     showNotice,
+    removeFromWishlist,
+    wishlist,
   };
   document.addEventListener("DOMContentLoaded", renderShell);
 })();

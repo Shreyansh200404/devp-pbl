@@ -11,7 +11,13 @@ from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
+if __package__:
+    from ..observability import instrument_flask
+else:
+    from observability import instrument_flask
+
 app = Flask(__name__)
+instrument_flask(app, "auth")
 SECRET = os.getenv("JWT_SECRET", "local-demo-secret-change-me")
 
 

@@ -38,7 +38,18 @@ jobs:
           RABBITMQ_USER: ci
           RABBITMQ_PASSWORD: ci-rabbitmq-password
           OPS_API_TOKEN: ci-operations-token-at-least-32-characters
+          GRAFANA_ADMIN_PASSWORD: ci-grafana-password
         run: docker compose config --quiet
+      - name: Validate observability Compose configuration
+        env:
+          DB_PASSWORD: ci-database-password
+          MYSQL_ROOT_PASSWORD: ci-database-password
+          JWT_SECRET: ci-jwt-secret-at-least-32-characters
+          RABBITMQ_USER: ci
+          RABBITMQ_PASSWORD: ci-rabbitmq-password
+          OPS_API_TOKEN: ci-operations-token-at-least-32-characters
+          GRAFANA_ADMIN_PASSWORD: ci-grafana-password
+        run: docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet
 
   build:
     needs: test

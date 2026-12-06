@@ -16,6 +16,7 @@ from kubernetes import config as kube_config
 from kubernetes.client.rest import ApiException
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
 PROJECT = os.getenv("OPS_COMPOSE_PROJECT", "project12-advanced")
 DATABASE = os.getenv("OPS_DATABASE", "/data/deployments.sqlite3")
 TOKEN = os.getenv("OPS_API_TOKEN", "")
@@ -26,6 +27,10 @@ VISIBLE_SERVICES = {
     "payments", "notifications", "gateway", "ops",
 }
 MANAGED_SERVICES = {"auth", "products", "orders", "payments", "notifications", "gateway"}
+HPA_SERVICES = {"auth", "products", "orders"}
+HPA_MIN_REPLICAS = 2
+HPA_MAX_REPLICAS = 8
+MAX_REPLICAS = 8
 action_lock = threading.Lock()
 
 if RUNTIME not in {"docker", "kubernetes"}:
@@ -87,6 +92,19 @@ def initialize_db():
                 updated_at TEXT NOT NULL
             )"""
         )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS alerts (
+                fingerprint TEXT PRIMARY KEY,
+                alertname TEXT NOT NULL,
+                service TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                status TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                starts_at TEXT NOT NULL,
+                ends_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )"""
+        )
 
 
 def authorized():
@@ -104,6 +122,69 @@ def require_token():
 @app.get("/health")
 def health():
     return jsonify(service="ops", status="ok")
+
+
+@app.post("/internal/alerts")
+def receive_alerts():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("alerts"), list):
+        return jsonify(error="An Alertmanager webhook payload is required"), 400
+    alerts = payload["alerts"]
+    if len(alerts) > 100:
+        return jsonify(error="A maximum of 100 alerts may be submitted at once"), 400
+
+    now = datetime.now(timezone.utc).isoformat()
+    rows = []
+    for alert in alerts:
+        if not isinstance(alert, dict):
+            return jsonify(error="Each alert must be an object"), 400
+        labels = alert.get("labels")
+        annotations = alert.get("annotations")
+        if not isinstance(labels, dict) or not isinstance(annotations, dict):
+            return jsonify(error="Alert labels and annotations must be objects"), 400
+        fingerprint = alert.get("fingerprint")
+        status = alert.get("status")
+        if (
+            not isinstance(fingerprint, str)
+            or not fingerprint
+            or len(fingerprint) > 128
+            or not isinstance(status, str)
+            or status not in {"firing", "resolved"}
+        ):
+            return jsonify(error="Alert fingerprint or status is invalid"), 400
+        rows.append(
+            (
+                fingerprint,
+                str(labels.get("alertname", "UnknownAlert"))[:150],
+                str(labels.get("service", "platform"))[:100],
+                str(labels.get("severity", "info"))[:30],
+                status,
+                str(annotations.get("summary", ""))[:1000],
+                str(alert.get("startsAt", ""))[:64],
+                str(alert.get("endsAt", ""))[:64],
+                now,
+            )
+        )
+
+    if rows:
+        with database() as connection:
+            connection.executemany(
+                """INSERT INTO alerts
+                   (fingerprint, alertname, service, severity, status, summary,
+                    starts_at, ends_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(fingerprint) DO UPDATE SET
+                     alertname=excluded.alertname,
+                     service=excluded.service,
+                     severity=excluded.severity,
+                     status=excluded.status,
+                     summary=excluded.summary,
+                     starts_at=excluded.starts_at,
+                     ends_at=excluded.ends_at,
+                     updated_at=excluded.updated_at""",
+                rows,
+            )
+    return jsonify(accepted=len(rows)), 202
 
 
 def compose_containers(client, service):
@@ -148,8 +229,12 @@ def memory_bytes(quantity):
 
 
 def kube_snapshot():
-    core, _, _, metrics_api = kube_clients()
+    core, apps, _, metrics_api = kube_clients()
     pods = core.list_namespaced_pod(
+        KUBE_NAMESPACE,
+        label_selector=f"app in ({','.join(sorted(VISIBLE_SERVICES))})",
+    ).items
+    deployments = apps.list_namespaced_deployment(
         KUBE_NAMESPACE,
         label_selector=f"app in ({','.join(sorted(VISIBLE_SERVICES))})",
     ).items
@@ -205,6 +290,25 @@ def kube_snapshot():
                 "memory_limit_mb": round(memory_limit / 1048576, 2) if memory_limit else None,
                 "memory_percent": round(memory_used / memory_limit * 100, 2)
                 if memory_limit and usage else None,
+            }
+        )
+    services_with_pods = {service["service"] for service in services}
+    for deployment in deployments:
+        service = deployment.metadata.labels.get("app", deployment.metadata.name)
+        if service in services_with_pods:
+            continue
+        replicas = deployment.spec.replicas or 0
+        services.append(
+            {
+                "id": f"{service}-deployment",
+                "name": deployment.metadata.name,
+                "service": service,
+                "status": "stopped" if replicas == 0 else "starting",
+                "health": "stopped" if replicas == 0 else "starting",
+                "cpu_percent": None,
+                "memory_used_mb": None,
+                "memory_limit_mb": None,
+                "memory_percent": None,
             }
         )
     return services
@@ -291,7 +395,50 @@ def wait_for_kube_rollout(apps, service, replicas, timeout=300):
     raise TimeoutError(f"Timed out waiting for Kubernetes rollout of {service}")
 
 
-def kube_action(service, action, rollback_target):
+def set_kube_hpa(autoscaling, service, min_replicas, max_replicas):
+    body = {
+        "apiVersion": "autoscaling/v2",
+        "kind": "HorizontalPodAutoscaler",
+        "metadata": {"name": service, "namespace": KUBE_NAMESPACE},
+        "spec": {
+            "scaleTargetRef": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": service,
+            },
+            "minReplicas": min_replicas,
+            "maxReplicas": max_replicas,
+            "metrics": [
+                {
+                    "type": "Resource",
+                    "resource": {
+                        "name": "cpu",
+                        "target": {
+                            "type": "Utilization",
+                            "averageUtilization": 70,
+                        },
+                    },
+                }
+            ],
+        },
+    }
+    try:
+        autoscaling.read_namespaced_horizontal_pod_autoscaler(service, KUBE_NAMESPACE)
+    except ApiException as error:
+        if error.status != 404:
+            raise
+        autoscaling.create_namespaced_horizontal_pod_autoscaler(
+            KUBE_NAMESPACE, body
+        )
+    else:
+        autoscaling.patch_namespaced_horizontal_pod_autoscaler(
+            service,
+            KUBE_NAMESPACE,
+            {"spec": {"minReplicas": min_replicas, "maxReplicas": max_replicas}},
+        )
+
+
+def kube_action(service, action, rollback_target, scale_replicas=None):
     _, apps, autoscaling, _ = kube_clients()
     deployment = apps.read_namespaced_deployment(service, KUBE_NAMESPACE)
     now = datetime.now(timezone.utc).isoformat()
@@ -309,6 +456,30 @@ def kube_action(service, action, rollback_target):
         )
         wait_for_kube_rollout(apps, service, 0)
         return "Scaled the deployment to zero; its HPA was paused if configured"
+
+    if action == "autoscale":
+        if service not in HPA_SERVICES:
+            raise RuntimeError(f"Autoscaling is not configured for {service}")
+        set_kube_hpa(
+            autoscaling, service, HPA_MIN_REPLICAS, HPA_MAX_REPLICAS
+        )
+        return (
+            f"Restored horizontal autoscaling for {service} "
+            f"({HPA_MIN_REPLICAS}-{HPA_MAX_REPLICAS} replicas)"
+        )
+
+    if action == "scale":
+        if type(scale_replicas) is not int or not 1 <= scale_replicas <= MAX_REPLICAS:
+            raise RuntimeError(f"Replica count must be between 1 and {MAX_REPLICAS}")
+        if service in HPA_SERVICES:
+            set_kube_hpa(autoscaling, service, scale_replicas, scale_replicas)
+        apps.patch_namespaced_deployment(
+            service,
+            KUBE_NAMESPACE,
+            {"spec": {"replicas": scale_replicas}},
+        )
+        wait_for_kube_rollout(apps, service, scale_replicas)
+        return f"Scaled {service} to {scale_replicas} replica(s)"
 
     template = (
         json.loads(rollback_target)
@@ -331,41 +502,10 @@ def kube_action(service, action, rollback_target):
         {"spec": {"replicas": max(replicas, 1), "template": template}},
     )
 
-    if service in {"auth", "products", "orders"}:
-        try:
-            autoscaling.read_namespaced_horizontal_pod_autoscaler(service, KUBE_NAMESPACE)
-        except ApiException as error:
-            if error.status != 404:
-                raise
-            autoscaling.create_namespaced_horizontal_pod_autoscaler(
-                KUBE_NAMESPACE,
-                {
-                    "apiVersion": "autoscaling/v2",
-                    "kind": "HorizontalPodAutoscaler",
-                    "metadata": {"name": service, "namespace": KUBE_NAMESPACE},
-                    "spec": {
-                        "scaleTargetRef": {
-                            "apiVersion": "apps/v1",
-                            "kind": "Deployment",
-                            "name": service,
-                        },
-                        "minReplicas": 2,
-                        "maxReplicas": 8,
-                        "metrics": [
-                            {
-                                "type": "Resource",
-                                "resource": {
-                                    "name": "cpu",
-                                    "target": {
-                                        "type": "Utilization",
-                                        "averageUtilization": 70,
-                                    },
-                                },
-                            }
-                        ],
-                    },
-                },
-            )
+    if service in HPA_SERVICES:
+        set_kube_hpa(
+            autoscaling, service, HPA_MIN_REPLICAS, HPA_MAX_REPLICAS
+        )
     wait_for_kube_rollout(apps, service, None)
     if action == "rollback":
         return "Rolled back to the previous ReplicaSet's pod template"
@@ -577,6 +717,7 @@ def overview():
     return jsonify(
         services=services,
         history=recent_history(),
+        alerts=recent_alerts(),
         runtime=RUNTIME,
         generated_at=datetime.now(timezone.utc).isoformat(),
     )
@@ -587,6 +728,17 @@ def recent_history(limit=30):
         rows = connection.execute(
             "SELECT id, service, action, status, message, created_at, updated_at "
             "FROM deployments ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def recent_alerts(limit=50):
+    with database() as connection:
+        rows = connection.execute(
+            """SELECT fingerprint, alertname, service, severity, status, summary,
+                      starts_at, ends_at, updated_at
+               FROM alerts ORDER BY updated_at DESC LIMIT ?""",
             (limit,),
         ).fetchall()
     return [dict(row) for row in rows]
@@ -617,7 +769,7 @@ def service_logs():
     return jsonify(service=service, containers=logs)
 
 
-def enqueue_action(service, action, rollback_target=None):
+def enqueue_action(service, action, rollback_target=None, scale_replicas=None):
     now = datetime.now(timezone.utc).isoformat()
     with database() as connection:
         if RUNTIME == "kubernetes":
@@ -641,7 +793,7 @@ def enqueue_action(service, action, rollback_target=None):
         operation_id = cursor.lastrowid
     worker = threading.Thread(
         target=run_action,
-        args=(operation_id, service, action, rollback_target),
+        args=(operation_id, service, action, rollback_target, scale_replicas),
         daemon=True,
     )
     try:
@@ -661,12 +813,12 @@ def update_operation(operation_id, status, message):
         )
 
 
-def run_action(operation_id, service, action, rollback_target):
+def run_action(operation_id, service, action, rollback_target, scale_replicas=None):
     try:
         with action_lock:
             update_operation(operation_id, "running", "Action in progress")
             if RUNTIME == "kubernetes":
-                message = kube_action(service, action, rollback_target)
+                message = kube_action(service, action, rollback_target, scale_replicas)
                 update_operation(operation_id, "succeeded", message)
                 return
             client = docker_client()
@@ -696,6 +848,27 @@ def run_action(operation_id, service, action, rollback_target):
                     env=docker_cli_environment(),
                 )
                 message = (result.stdout or "Deployment completed").strip()[-4000:]
+            elif action == "scale":
+                result = subprocess.run(
+                    [
+                        "docker",
+                        "compose",
+                        "up",
+                        "--scale",
+                        f"{service}={scale_replicas}",
+                        "-d",
+                        service,
+                    ],
+                    cwd="/workspace",
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                    env=docker_cli_environment(),
+                )
+                message = (
+                    result.stdout or f"Scaled {service} to {scale_replicas} replica(s)"
+                ).strip()[-4000:]
             elif action == "rollback":
                 if not rollback_target:
                     raise RuntimeError("No previous successful deployment image is available")
@@ -736,8 +909,19 @@ def create_action():
     action = data.get("action")
     if service not in MANAGED_SERVICES:
         return jsonify(error="Service is not available for management"), 400
-    if action not in {"deploy", "restart", "stop", "rollback"}:
+    if action not in {"deploy", "restart", "stop", "rollback", "scale", "autoscale"}:
         return jsonify(error="Unsupported action"), 400
+    scale_replicas = None
+    if action == "scale":
+        scale_replicas = data.get("replicas")
+        if type(scale_replicas) is not int or not 1 <= scale_replicas <= MAX_REPLICAS:
+            return jsonify(
+                error=f"replicas must be a whole number from 1 to {MAX_REPLICAS}"
+            ), 400
+    if action == "autoscale" and (
+        RUNTIME != "kubernetes" or service not in HPA_SERVICES
+    ):
+        return jsonify(error="Autoscaling is available only for Kubernetes HPA services"), 400
     rollback_target = None
     try:
         if action == "rollback":
@@ -755,7 +939,9 @@ def create_action():
                 rollback_target = previous["before_image"] if previous else None
             if not rollback_target:
                 return jsonify(error="No previous successful deployment image is available"), 409
-        operation_id = enqueue_action(service, action, rollback_target)
+        operation_id = enqueue_action(
+            service, action, rollback_target, scale_replicas
+        )
     except (
         docker.errors.DockerException,
         ApiException,

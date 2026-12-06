@@ -97,6 +97,139 @@ class StoreApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), [])
 
+    def test_products_metrics_expose_request_count_and_latency(self):
+        with patch.object(products_module.cache, "get", return_value="[]"):
+            self.products.get("/")
+        response = self.products.get("/metrics")
+
+        self.assertEqual(response.status_code, 200)
+        metrics = response.get_data(as_text=True)
+        self.assertIn("http_requests_total", metrics)
+        self.assertIn('service="products"', metrics)
+        self.assertIn('endpoint="/"', metrics)
+        self.assertIn("http_request_duration_seconds_bucket", metrics)
+
+    def test_wishlist_requires_a_customer_or_admin_jwt(self):
+        for role in (None, {"sub": "orders-service", "role": "service"}):
+            with self.subTest(role=role), patch.object(
+                products_module, "claims", return_value=role
+            ), patch.object(products_module, "db") as database:
+                response = self.products.get("/wishlist")
+            self.assertEqual(response.status_code, 401)
+            database.assert_not_called()
+
+    def test_wishlist_returns_only_the_authenticated_users_active_products(self):
+        connection = Mock()
+        connection.cursor.return_value.fetchall.return_value = [
+            {"id": 42, "name": "Saved item", "status": "active"}
+        ]
+        with patch.object(
+            products_module,
+            "claims",
+            return_value={"sub": "17", "role": "customer"},
+        ), patch.object(products_module, "db", return_value=connection):
+            response = self.products.get("/wishlist")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()[0]["name"], "Saved item")
+        connection.cursor.return_value.execute.assert_called_once_with(
+            """SELECT p.*, w.created_at AS saved_at
+                   FROM wishlist_items AS w
+                   JOIN products AS p ON p.id=w.product_id
+                   WHERE w.user_id=%s AND p.status='active'
+                   ORDER BY w.created_at DESC, w.id DESC""",
+            ("17",),
+        )
+
+    def test_wishlist_add_validates_product_and_is_idempotent(self):
+        for product_id in (True, 0, 42.5, "invalid"):
+            with self.subTest(product_id=product_id), patch.object(
+                products_module,
+                "claims",
+                return_value={"sub": "17", "role": "customer"},
+            ), patch.object(products_module, "db") as database:
+                response = self.products.post(
+                    "/wishlist", json={"product_id": product_id}
+                )
+            self.assertEqual(response.status_code, 400)
+            database.assert_not_called()
+
+        connection = Mock()
+        connection.cursor.return_value.fetchone.return_value = {"id": 42}
+        connection.cursor.return_value.rowcount = 1
+        with patch.object(
+            products_module,
+            "claims",
+            return_value={"sub": "17", "role": "customer"},
+        ), patch.object(products_module, "db", return_value=connection):
+            response = self.products.post("/wishlist", json={"product_id": 42})
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json(), {"product_id": 42, "saved": True})
+        connection.cursor.return_value.execute.assert_any_call(
+            "SELECT id FROM products WHERE id=%s AND status='active'", (42,)
+        )
+        connection.cursor.return_value.execute.assert_any_call(
+            """INSERT IGNORE INTO wishlist_items(user_id, product_id)
+                   VALUES(%s, %s)""",
+            ("17", 42),
+        )
+        connection.commit.assert_called_once()
+
+        connection = Mock()
+        connection.cursor.return_value.fetchone.return_value = {"id": 42}
+        connection.cursor.return_value.rowcount = 0
+        with patch.object(
+            products_module,
+            "claims",
+            return_value={"sub": "17", "role": "customer"},
+        ), patch.object(products_module, "db", return_value=connection):
+            response = self.products.post("/wishlist", json={"product_id": 42})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["saved"])
+
+    def test_wishlist_add_rejects_missing_or_archived_products(self):
+        connection = Mock()
+        connection.cursor.return_value.fetchone.return_value = None
+        with patch.object(
+            products_module,
+            "claims",
+            return_value={"sub": "17", "role": "customer"},
+        ), patch.object(products_module, "db", return_value=connection):
+            response = self.products.post("/wishlist", json={"product_id": 42})
+        self.assertEqual(response.status_code, 404)
+        connection.cursor.return_value.execute.assert_called_once_with(
+            "SELECT id FROM products WHERE id=%s AND status='active'", (42,)
+        )
+        connection.commit.assert_not_called()
+
+    def test_wishlist_removal_is_scoped_to_the_current_user(self):
+        connection = Mock()
+        connection.cursor.return_value.rowcount = 0
+        with patch.object(
+            products_module,
+            "claims",
+            return_value={"sub": "17", "role": "customer"},
+        ), patch.object(products_module, "db", return_value=connection):
+            response = self.products.delete("/wishlist/42")
+        self.assertEqual(response.status_code, 404)
+        connection.cursor.return_value.execute.assert_called_once_with(
+            "DELETE FROM wishlist_items WHERE user_id=%s AND product_id=%s",
+            ("17", 42),
+        )
+        connection.commit.assert_not_called()
+
+        connection.cursor.return_value.rowcount = 1
+        with patch.object(
+            products_module,
+            "claims",
+            return_value={"sub": "17", "role": "customer"},
+        ), patch.object(products_module, "db", return_value=connection):
+            response = self.products.delete("/wishlist/42")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"product_id": 42, "removed": True})
+        connection.commit.assert_called_once()
+
     def test_admin_catalog_does_not_replace_public_product_cache(self):
         connection = Mock()
         connection.cursor.return_value.fetchall.return_value = [

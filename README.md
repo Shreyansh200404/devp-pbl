@@ -5,9 +5,11 @@ An educational, locally runnable DevOps platform built around the existing Flask
 ## Architecture
 
 - **Frontend and gateway:** Nginx serves the multi-page storefront at `/`, buyer account pages, admin pages under `/admin*.html`, and the DevOps operations dashboard at `/ops.html`; `/store.html` opens the product collection.
-- **Services:** Flask auth, products, orders, and simulated payments APIs, plus an asynchronous RabbitMQ notification worker.
+- **Services:** Flask auth, products, orders, and simulated payments APIs, plus an asynchronous RabbitMQ notification worker. Python images use multi-stage builds; application service processes run as a non-root user.
 - **Data and messaging:** MySQL stores auth, products, orders, and payment history in their service-owned databases; Redis caches the active catalog; RabbitMQ carries registration, order, payment, product, and inventory events to the notifications worker.
-- **Operations API:** Monitors Compose containers or Kubernetes pods, reports resource snapshots and logs, authenticates with a bearer token, and records deploy/restart/stop/rollback history in SQLite.
+- **Customer wishlist:** The Products service owns a persistent, per-user wishlist table and exposes authenticated list/add/remove endpoints through the existing API gateway. Wishlist entries reference active products and remain isolated by the authenticated account.
+- **Operations API:** Monitors Compose containers or Kubernetes pods, reports resource snapshots and logs, authenticates dashboard operations with a bearer token, and records deploy/restart/stop/rollback history plus Alertmanager incidents in SQLite.
+- **Observability:** The optional Compose observability override scrapes service request/latency metrics and health probes, provisions Grafana dashboards, stores Docker JSON logs in Loki, and sends Prometheus alerts to the operations incident history.
 - **Infrastructure:** Docker Compose for local use, Kubernetes Deployments/Services/Ingress/Secrets/ConfigMaps/HPAs, an Ansible host-setup playbook, and a GitHub Actions build/deployment workflow.
 
 The project intentionally retains MySQL, Redis, RabbitMQ, and the existing service architecture. The payment endpoint is a simulation and does not handle real payment data.
@@ -37,6 +39,7 @@ OPS_API_TOKEN=<random operations token, at least 32 characters>
 RABBITMQ_USER=platform
 RABBITMQ_PASSWORD=<random hexadecimal password>
 DASHBOARD_BIND_ADDRESS=127.0.0.1
+GRAFANA_ADMIN_PASSWORD=<unique strong Grafana password for observability>
 ```
 
 Generate random hexadecimal values with `python3 -c 'import secrets; print(secrets.token_hex(32))'`. Compose preserves the original `rootpass` database default for existing volumes, and `guest` RabbitMQ credentials for backward-compatible local startup; replace these for new installs and keep `.env` private (`chmod 600 .env`). Never commit it.
@@ -52,6 +55,25 @@ docker compose ps
 Open [http://localhost:8080](http://localhost:8080) for the storefront. Open [http://localhost:8080/ops.html](http://localhost:8080/ops.html) to use the DevOps dashboard; enter the `OPS_API_TOKEN` value from `.env` to connect. The operations dashboard refreshes container/pod health and resource snapshots every five seconds. The Docker operations API is scoped to the project's six application services; database and broker containers are monitor-only.
 
 The gateway and RabbitMQ management UI bind to localhost by default. Keep them private; do not expose the Docker socket or operations API to untrusted networks. The operations container can control the local Docker daemon, so treat its token and host as privileged.
+
+### Optional observability stack
+
+The base Compose deployment remains independent of monitoring. To start Prometheus, Alertmanager, Grafana, Loki, Promtail, the blackbox exporter, and the host exporter, first add a unique `GRAFANA_ADMIN_PASSWORD` to `.env`, then run:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build -d
+```
+
+Open Grafana at [http://localhost:3000](http://localhost:3000) (`admin` plus your configured Grafana password). Prometheus and Alertmanager are available on localhost ports 9090 and 9093. The provisioned **Microservices Platform** dashboard graphs real request rate, 5xx ratio, p95 latency, and host CPU/memory. Service `/metrics` endpoints are private to the Compose network. Promtail reads Docker JSON log files through a read-only host mount; it does not mount the Docker socket. Alertmanager forwards fired/resolved alerts to the private Ops service, where authenticated dashboard users can inspect incident history. The `node-exporter` host metrics are most complete on Linux; Docker Desktop reports its Linux VM rather than the underlying desktop OS.
+
+Stop the optional monitoring services without stopping the store:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.observability.yml stop prometheus alertmanager grafana loki promtail blackbox-exporter node-exporter
+```
+
+Monitoring data uses named volumes. Do not use `docker compose down -v` unless you intend to delete monitoring and application data.
 
 ### 4. Use the storefront
 
@@ -94,6 +116,7 @@ The browser uses only the existing gateway prefixes:
 - `POST /api/auth/register` and `POST /api/auth/login`
 - Admin-only `GET /api/auth/users`, `PATCH /api/auth/users/<id>/role`
 - `GET /api/products/`; admin-only `POST /api/products/`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` (soft archive)
+- Authenticated `GET /api/products/wishlist`, `POST /api/products/wishlist` with `{"product_id": 42}`, and `DELETE /api/products/wishlist/<product_id>`
 - Authenticated `GET /api/orders/` and `POST /api/orders/`; `GET /api/orders/<id>` returns an order only to its owner or an admin
 - `POST /api/orders/<id>/pay` (owner/admin; simulation only), `PATCH /api/orders/<id>/status` (owner cancellation or admin state transition), and admin-only `GET /api/orders/admin/analytics`
 - Orders-only signed service calls to Payments `/simulate` and Products `/internal/inventory/adjust`; these are not usable by customer JWTs
@@ -102,7 +125,9 @@ New orders save product names and server-calculated unit/line prices as an order
 
 ### 5. Operate and monitor services
 
-Use the dashboard buttons to deploy (build and recreate), restart, stop, or roll back an application service. Actions are asynchronous and their result appears in deployment history. Rollback becomes available after a successful deployment with a previous image/ReplicaSet to restore.
+Use the dashboard controls to deploy (build and recreate), restart, stop, scale, or roll back an application service. Scaling is limited to 1-8 replicas and is recorded in deployment history. Compose applies the selected replica count with `docker compose up --scale`; in Kubernetes, scaling an HPA-managed service temporarily pins its minimum and maximum to the selected count. Use **Autoscale** to restore the configured HPA range (2-8 replicas). Only one action set is shown for each service, even when it has multiple containers or pods. Actions run asynchronously and their result appears in deployment history. Rollback becomes available after a successful deployment with a previous image/ReplicaSet to restore.
+
+The operations API uses `Authorization: Bearer <OPS_API_TOKEN>`. `POST /api/ops/actions` accepts `{"action":"scale","service":"auth","replicas":3}` for an integer replica count from 1 to 8. `{"action":"autoscale","service":"auth"}` restores the Kubernetes HPA range; it is rejected for Compose and for services without an HPA.
 
 Useful commands:
 

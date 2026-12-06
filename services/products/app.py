@@ -11,7 +11,13 @@ import redis
 from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 
+if __package__:
+    from ..observability import instrument_flask
+else:
+    from observability import instrument_flask
+
 app = Flask(__name__)
+instrument_flask(app, "products")
 SECRET = os.getenv("JWT_SECRET", "local-demo-secret-change-me")
 cache = redis.Redis(host="redis", decode_responses=True)
 
@@ -93,6 +99,16 @@ def initialize_database():
                     quantity INT NOT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     INDEX inventory_adjustments_product_id (product_id)
+                )"""
+            )
+            cursor.execute(
+                """CREATE TABLE IF NOT EXISTS wishlist_items(
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    user_id VARCHAR(40) NOT NULL,
+                    product_id INT NOT NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY wishlist_user_product (user_id, product_id),
+                    INDEX wishlist_user_created (user_id, created_at)
                 )"""
             )
             connection.commit()
@@ -242,6 +258,102 @@ def listing():
         except redis.RedisError:
             app.logger.exception("Product cache write failed; returning MySQL results")
     return jsonify(products), 200, {"X-Cache": "MISS"}
+
+
+@app.get("/wishlist")
+def wishlist():
+    user = claims()
+    if not user or not user.get("sub") or user.get("role") not in {"customer", "admin"}:
+        return jsonify(error="JWT required"), 401
+
+    connection = db()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        try:
+            cursor.execute(
+                """SELECT p.*, w.created_at AS saved_at
+                   FROM wishlist_items AS w
+                   JOIN products AS p ON p.id=w.product_id
+                   WHERE w.user_id=%s AND p.status='active'
+                   ORDER BY w.created_at DESC, w.id DESC""",
+                (str(user["sub"]),),
+            )
+            products = cursor.fetchall()
+        finally:
+            cursor.close()
+    finally:
+        connection.close()
+    return jsonify(products)
+
+
+@app.post("/wishlist")
+def add_to_wishlist():
+    user = claims()
+    if not user or not user.get("sub") or user.get("role") not in {"customer", "admin"}:
+        return jsonify(error="JWT required"), 401
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="A JSON object is required"), 400
+    product_id = data.get("product_id")
+    if isinstance(product_id, bool):
+        return jsonify(error="A valid product_id is required"), 400
+    if isinstance(product_id, float) and not product_id.is_integer():
+        return jsonify(error="A valid product_id is required"), 400
+    try:
+        product_id = int(product_id)
+    except (TypeError, ValueError):
+        return jsonify(error="A valid product_id is required"), 400
+    if product_id < 1:
+        return jsonify(error="A valid product_id is required"), 400
+
+    connection = db()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT id FROM products WHERE id=%s AND status='active'",
+                (product_id,),
+            )
+            if not cursor.fetchone():
+                return jsonify(error="Product not found"), 404
+            cursor.execute(
+                """INSERT IGNORE INTO wishlist_items(user_id, product_id)
+                   VALUES(%s, %s)""",
+                (str(user["sub"]), product_id),
+            )
+            saved = cursor.rowcount == 1
+            connection.commit()
+        finally:
+            cursor.close()
+    finally:
+        connection.close()
+
+    return jsonify(product_id=product_id, saved=True), 201 if saved else 200
+
+
+@app.delete("/wishlist/<int:product_id>")
+def remove_from_wishlist(product_id):
+    user = claims()
+    if not user or not user.get("sub") or user.get("role") not in {"customer", "admin"}:
+        return jsonify(error="JWT required"), 401
+
+    connection = db()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM wishlist_items WHERE user_id=%s AND product_id=%s",
+                (str(user["sub"]), product_id),
+            )
+            if cursor.rowcount == 0:
+                return jsonify(error="Wishlist item not found"), 404
+            connection.commit()
+        finally:
+            cursor.close()
+    finally:
+        connection.close()
+    return jsonify(product_id=product_id, removed=True)
 
 
 @app.post("/")

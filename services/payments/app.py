@@ -4,7 +4,13 @@ import uuid
 import jwt
 from flask import Flask, jsonify, request
 
+if __package__:
+    from ..observability import instrument_flask
+else:
+    from observability import instrument_flask
+
 app = Flask(__name__)
+instrument_flask(app, "payments")
 SECRET = os.getenv("JWT_SECRET", "local-demo-secret-change-me")
 
 

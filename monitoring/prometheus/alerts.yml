@@ -1,0 +1,34 @@
+groups:
+  - name: platform-availability
+    rules:
+      - alert: ServiceHealthCheckFailed
+        expr: probe_success == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Health check failed for {{ $labels.instance }}"
+
+      - alert: HighHostCpu
+        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU utilization is above 85%"
+
+      - alert: HighHostMemory
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory utilization is above 90%"
+
+      - alert: ApplicationHttpErrors
+        expr: sum by (service) (rate(http_requests_total{status=~"5.."}[5m])) > 0.1
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Application 5xx response rate is elevated for {{ $labels.service }}"

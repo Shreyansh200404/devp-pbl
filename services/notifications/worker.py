@@ -8,7 +8,13 @@ import time
 import pika
 from flask import Flask, jsonify
 
+if __package__:
+    from ..observability import instrument_flask
+else:
+    from observability import instrument_flask
+
 health_app = Flask(__name__)
+instrument_flask(health_app, "notifications")
 broker_connected = threading.Event()
 EVENT_DATABASE = os.getenv("NOTIFICATIONS_DATABASE", "/data/processed-events.sqlite3")
 

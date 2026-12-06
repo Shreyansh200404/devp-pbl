@@ -12,7 +12,13 @@ import requests
 from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 
+if __package__:
+    from ..observability import instrument_flask
+else:
+    from observability import instrument_flask
+
 app = Flask(__name__)
+instrument_flask(app, "orders")
 SECRET = os.getenv("JWT_SECRET", "local-demo-secret-change-me")
 
 
