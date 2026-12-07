@@ -1,123 +1,209 @@
 name: ${COMPOSE_PROJECT_NAME:-project12-advanced}
 
 services:
+
+  # ==========================================
+  # MYSQL DATABASE
+  # ==========================================
   mysql:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
       MYSQL_ROOT_HOST: "%"
-    volumes: [mysql_data:/var/lib/mysql, ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro]
-    networks: [platform]
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - platform
     healthcheck:
-      test: ["CMD-SHELL","mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD
       interval: 5s
       timeout: 5s
       retries: 30
+
+  # ==========================================
+  # REDIS CACHE
+  # ==========================================
   redis:
     image: redis:7-alpine
-    volumes: [redis_data:/data]
-    networks: [platform]
+    volumes:
+      - redis_data:/data
+    networks:
+      - platform
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
+
+  # ==========================================
+  # RABBITMQ MESSAGE BROKER
+  # ==========================================
   rabbitmq:
     image: rabbitmq:3-management-alpine
     environment:
       RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER:-guest}"
       RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:-guest}"
-    ports: ["127.0.0.1:15672:15672"]
-    networks: [platform]
+    ports:
+      - "127.0.0.1:15672:15672"
+    networks:
+      - platform
     healthcheck:
-      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
       retries: 12
+
+  # ==========================================
+  # AUTH SERVICE
+  # ==========================================
   auth:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-auth:local
-    build: {context: ./services, dockerfile: Dockerfile}
-    command: ["python","auth/app.py"]
-    environment:
-      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
-      JWT_SECRET: "${JWT_SECRET:-local-demo-secret-change-me}"
-      RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/%2F"
-    depends_on: {mysql: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
-    networks: [platform]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=2)"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-  products:
-    image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-products:local
-    build: {context: ./services, dockerfile: Dockerfile}
-    command: ["python","products/app.py"]
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+    command: ["python", "auth/app.py"]
     environment:
       DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
       JWT_SECRET: "${JWT_SECRET:-local-demo-secret-change-me}"
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/%2F"
     depends_on:
-      mysql: {condition: service_healthy}
-      redis: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
-    networks: [platform]
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - platform
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5002/health', timeout=2)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=2)"
       interval: 10s
       timeout: 3s
       retries: 5
-  orders:
-    image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-orders:local
-    build: {context: ./services, dockerfile: Dockerfile}
-    command: ["python","orders/app.py"]
+
+  # ==========================================
+  # PRODUCTS SERVICE
+  # ==========================================
+  products:
+    image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-products:local
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+    command: ["python", "products/app.py"]
     environment:
       DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
       JWT_SECRET: "${JWT_SECRET:-local-demo-secret-change-me}"
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/%2F"
-    depends_on: {mysql: {condition: service_healthy}, rabbitmq: {condition: service_healthy}, products: {condition: service_healthy}}
-    networks: [platform]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - platform
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5003/health', timeout=2)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5002/health', timeout=2)"
       interval: 10s
       timeout: 3s
       retries: 5
+
+  # ==========================================
+  # ORDERS SERVICE
+  # ==========================================
+  orders:
+    image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-orders:local
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+    command: ["python", "orders/app.py"]
+    environment:
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-rootpass}}"
+      JWT_SECRET: "${JWT_SECRET:-local-demo-secret-change-me}"
+      RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/%2F"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      products:
+        condition: service_healthy
+    networks:
+      - platform
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5003/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ==========================================
+  # PAYMENTS SERVICE
+  # ==========================================
   payments:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-payments:local
-    build: {context: ./services, dockerfile: Dockerfile}
-    command: ["python","payments/app.py"]
-    environment: {JWT_SECRET: "${JWT_SECRET:-local-demo-secret-change-me}"}
-    networks: [platform]
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+    command: ["python", "payments/app.py"]
+    environment:
+      JWT_SECRET: "${JWT_SECRET:-local-demo-secret-change-me}"
+    networks:
+      - platform
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5004/health', timeout=2)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5004/health', timeout=2)"
       interval: 10s
       timeout: 3s
       retries: 5
+
+  # ==========================================
+  # NOTIFICATIONS SERVICE
+  # ==========================================
   notifications:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-notifications:local
-    build: {context: ./services, dockerfile: Dockerfile}
-    command: ["python","notifications/worker.py"]
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+    command: ["python", "notifications/worker.py"]
     environment:
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/%2F"
-    volumes: [notifications_data:/data]
-    depends_on: {rabbitmq: {condition: service_healthy}}
-    networks: [platform]
+    volumes:
+      - notifications_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - platform
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5005/health', timeout=2)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5005/health', timeout=2)"
       interval: 10s
       timeout: 3s
       retries: 5
-  gateway:
-    image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-gateway:local
-    build: {context: ., dockerfile: api-gateway/Dockerfile}
-    ports: ["${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:8080:8080"]
-    depends_on: [auth,products,orders,payments,ops]
-    networks: [platform]
-    healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8080/"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
+
+  # ==========================================
+  # OPS SERVICE
+  # ==========================================
   ops:
     image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-ops:local
     build:
@@ -134,17 +220,61 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - .:/workspace:ro
       - ops_data:/data
-    networks: [platform]
+    networks:
+      - platform
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)"]
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)"
       interval: 10s
       timeout: 3s
       retries: 5
+
+  # ==========================================
+  # NGINX API GATEWAY
+  # ==========================================
+  gateway:
+    image: ${COMPOSE_PROJECT_NAME:-project12-advanced}-gateway:local
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    ports:
+      - "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:8081:8080"
+    depends_on:
+      - auth
+      - products
+      - orders
+      - payments
+      - ops
+    networks:
+      - platform
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --quiet
+        - --tries=1
+        - --spider
+        - http://127.0.0.1:8080/
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+# ==========================================
+# PERSISTENT VOLUMES
+# ==========================================
 volumes:
   mysql_data:
   redis_data:
   ops_data:
   notifications_data:
+
+# ==========================================
+# DOCKER NETWORK
+# ==========================================
 networks:
   platform:
     driver: bridge
